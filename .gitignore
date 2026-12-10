@@ -4,5 +4,5 @@ __pycache__/
 db.sqlite3
 media/
 .env
-
+NOTES.md
 .DS_Store
