@@ -18,6 +18,7 @@ Including another URLconf
 from django.contrib import admin
 from django.urls import include, path
 
+from tracks.debug_views import all_tracks
 from tracks.views import listen
 
 urlpatterns = [
@@ -26,4 +27,6 @@ urlpatterns = [
     path('api/', include('tracks.urls')),
     # Public, shareable links to track files (see tracks/links.py).
     path('listen/<str:token>/', listen, name='listen'),
+    # Development-only page listing every track; 404 unless DEBUG is on.
+    path('debug/tracks/', all_tracks, name='debug-tracks'),
 ]

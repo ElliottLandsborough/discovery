@@ -462,6 +462,23 @@ class TrackListTests(APITestCase):
         self.assertEqual(len(response.data['results']), 10)
 
 
+def make_ready_track(owner, title='Demo'):
+    """A processed track whose three files hold recognisable bytes."""
+    track = Track(
+        owner=owner,
+        title=title,
+        original_filename='demo.wav',
+        format=AudioFormat.WAV,
+        file_size_bytes=14,
+        status=ProcessingStatus.READY,
+    )
+    track.original_file.save('original.wav', ContentFile(b'original-bytes'), save=False)
+    track.preview_file.save('preview.mp3', ContentFile(b'preview-bytes'), save=False)
+    track.stream_file.save('stream.mp3', ContentFile(b'stream-bytes'), save=False)
+    track.save()
+    return track
+
+
 @override_settings(MEDIA_ROOT=TEST_MEDIA_ROOT)
 class TrackLinkTests(APITestCase):
     """Each tier gets the right links, and the links work for anyone who has them.
@@ -477,22 +494,6 @@ class TrackLinkTests(APITestCase):
 
     def set_tier(self, user, tier):
         Profile.objects.filter(user=user).update(tier=tier)
-
-    def make_ready_track(self, owner, title='Demo'):
-        """A processed track whose three files hold recognisable bytes."""
-        track = Track(
-            owner=owner,
-            title=title,
-            original_filename='demo.wav',
-            format=AudioFormat.WAV,
-            file_size_bytes=14,
-            status=ProcessingStatus.READY,
-        )
-        track.original_file.save('original.wav', ContentFile(b'original-bytes'), save=False)
-        track.preview_file.save('preview.mp3', ContentFile(b'preview-bytes'), save=False)
-        track.stream_file.save('stream.mp3', ContentFile(b'stream-bytes'), save=False)
-        track.save()
-        return track
 
     def links_in_list(self):
         """The links the owner sees for their (only) track in GET /api/tracks/."""
@@ -512,26 +513,26 @@ class TrackLinkTests(APITestCase):
     # --- Which links each tier gets ---
 
     def test_basic_gets_only_the_preview_link(self):
-        self.make_ready_track(self.user)
+        make_ready_track(self.user)
 
         self.assertEqual(set(self.links_in_list()), {'preview'})
 
     def test_premium_gets_preview_stream_and_original_links(self):
         self.set_tier(self.user, Tier.PREMIUM)
-        self.make_ready_track(self.user)
+        make_ready_track(self.user)
 
         self.assertEqual(set(self.links_in_list()), {'preview', 'stream', 'original'})
 
     def test_enterprise_gets_everything_premium_gets(self):
         self.set_tier(self.user, Tier.ENTERPRISE)
-        self.make_ready_track(self.user)
+        make_ready_track(self.user)
 
         self.assertEqual(set(self.links_in_list()), {'preview', 'stream', 'original'})
 
     def test_no_links_to_files_that_dont_exist_yet(self):
         # A track still waiting for processing has an original but no preview.
         self.set_tier(self.user, Tier.PREMIUM)
-        track = self.make_ready_track(self.user)
+        track = make_ready_track(self.user)
         Track.objects.filter(pk=track.pk).update(
             preview_file='', stream_file='', status=ProcessingStatus.PENDING
         )
@@ -542,7 +543,7 @@ class TrackLinkTests(APITestCase):
 
     def test_links_play_the_right_file_for_anyone_without_logging_in(self):
         self.set_tier(self.user, Tier.PREMIUM)
-        self.make_ready_track(self.user)
+        make_ready_track(self.user)
         links = self.links_in_list()
 
         # self.client is logged out here: these are what a stranger would get.
@@ -556,12 +557,12 @@ class TrackLinkTests(APITestCase):
                 self.assertEqual(self.fetch(links[kind]), (200, body))
 
     def test_links_are_absolute_urls_a_musician_can_paste_anywhere(self):
-        self.make_ready_track(self.user)
+        make_ready_track(self.user)
 
         self.assertTrue(self.links_in_list()['preview'].startswith('http://testserver/listen/'))
 
     def test_audio_is_served_as_audio_with_a_readable_file_name(self):
-        self.make_ready_track(self.user, title='Think Break')
+        make_ready_track(self.user, title='Think Break')
 
         response = self.client.get(self.links_in_list()['preview'])
 
@@ -574,7 +575,7 @@ class TrackLinkTests(APITestCase):
     # --- What links must not allow ---
 
     def test_an_edited_or_made_up_token_is_refused(self):
-        self.make_ready_track(self.user)
+        make_ready_track(self.user)
         preview_link = self.links_in_list()['preview']
         # Change one character of the token: the signature no longer matches.
         token = preview_link.rstrip('/').rsplit('/', 1)[1]
@@ -586,14 +587,14 @@ class TrackLinkTests(APITestCase):
     def test_basic_track_cant_be_streamed_even_with_a_validly_signed_stream_link(self):
         # Belt and braces: even a correctly signed stream link (say, made before
         # a bug fix) is refused, because the owner's tier is checked on every play.
-        track = self.make_ready_track(self.user)
+        track = make_ready_track(self.user)
         stream_link = reverse('listen', args=[make_token(track, 'stream')])
 
         self.assertEqual(self.fetch(stream_link)[0], 404)
 
     def test_downgrading_turns_off_links_the_new_tier_doesnt_include(self):
         self.set_tier(self.user, Tier.PREMIUM)
-        self.make_ready_track(self.user)
+        make_ready_track(self.user)
         links = self.links_in_list()
         self.assertEqual(self.fetch(links['stream'])[0], 200)
 
@@ -608,11 +609,81 @@ class TrackLinkTests(APITestCase):
     def test_refusals_look_the_same_as_a_missing_track(self):
         # A deleted track and a forbidden file both give 404, so a stranger
         # can't use the responses to learn which tracks exist.
-        track = self.make_ready_track(self.user)
+        track = make_ready_track(self.user)
         preview_link = self.links_in_list()['preview']
         track.delete()
 
         self.assertEqual(self.fetch(preview_link)[0], 404)
+
+
+@override_settings(MEDIA_ROOT=TEST_MEDIA_ROOT, DEBUG=True)
+class DebugTracksPageTests(APITestCase):
+    """GET /debug/tracks/: the development-only page listing every track."""
+
+    URL = '/debug/tracks/'
+
+    def setUp(self):
+        self.basic_user = User.objects.create_user('basic-musician', password='pw')
+        self.premium_user = User.objects.create_user('premium-musician', password='pw')
+        Profile.objects.filter(user=self.premium_user).update(tier=Tier.PREMIUM)
+
+    @override_settings(DEBUG=False)
+    def test_page_does_not_exist_when_debug_is_off(self):
+        # Django's test runner turns DEBUG off anyway; this makes it explicit.
+        # A real deployment has DEBUG off, so the page can't leak tracks there.
+        make_ready_track(self.basic_user)
+
+        self.assertEqual(self.client.get(self.URL).status_code, 404)
+
+    def test_page_warns_that_it_is_insecure(self):
+        response = self.client.get(self.URL)
+
+        self.assertContains(response, 'This page should not really exist. It is insecure')
+
+    def test_empty_page_says_to_upload_a_track_first(self):
+        response = self.client.get(self.URL)
+
+        self.assertContains(response, 'No tracks yet')
+        self.assertContains(response, 'make upload')
+
+    def test_lists_every_users_tracks_without_logging_in(self):
+        make_ready_track(self.basic_user, title='Basic Beat')
+        make_ready_track(self.premium_user, title='Premium Groove')
+
+        # Not logged in: the page is deliberately open (and only exists in DEBUG).
+        response = self.client.get(self.URL)
+
+        self.assertContains(response, 'Basic Beat')
+        self.assertContains(response, 'Premium Groove')
+
+    def test_each_track_gets_a_player_for_each_link_its_owners_tier_allows(self):
+        make_ready_track(self.basic_user, title='Basic Beat')
+        make_ready_track(self.premium_user, title='Premium Groove')
+
+        page = self.client.get(self.URL).content.decode()
+
+        # Basic: 1 link (preview). Premium: 3 (preview, stream, original).
+        self.assertEqual(page.count('<audio controls'), 4)
+        # The players use the same public /listen/ links the API hands out.
+        self.assertEqual(page.count('src="http://testserver/listen/'), 4)
+
+    def test_track_details_are_escaped(self):
+        # Titles come from users. Unescaped, this one would run in the browser
+        # of anyone who opened the page.
+        make_ready_track(self.basic_user, title='<script>alert(1)</script>')
+
+        response = self.client.get(self.URL)
+
+        self.assertNotContains(response, '<script>alert(1)</script>')
+        self.assertContains(response, '&lt;script&gt;alert(1)&lt;/script&gt;')
+
+    def test_one_query_however_many_tracks(self):
+        # Tracks, owners and tiers all come back in a single query.
+        for number in range(5):
+            make_ready_track(self.premium_user, title=f'Track {number}')
+
+        with self.assertNumQueries(1):
+            self.client.get(self.URL)
 
 
 class PreviewWindowTests(SimpleTestCase):

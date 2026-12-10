@@ -146,6 +146,7 @@ Share links (Basic tier):
 
 **8. Play the links.** They work for anyone, without logging in:
 
+- The quickest way: open http://127.0.0.1:8000/debug/tracks/, a development-only page listing every track on the system with a player for each link. It's deliberately insecure, says so on the page, and only works while `DEBUG` is on.
 - Paste one into **Chrome or Firefox** to play it. (Safari may not: it expects audio servers to support "range requests", which Django's development server doesn't.)
 - Or download and play it from the terminal with macOS's built-in player:
   ```bash
