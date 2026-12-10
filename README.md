@@ -47,14 +47,31 @@ If you use pydub, you'll need ffmpeg installed (`brew install ffmpeg` or `apt in
 - Naively, my tracks can only have one owner. Can a track have multiple owners? Or maybe the owner is more like the 'uploader' and then you can have a separate table called... viewers? Which maps track_id to user_id as someone who is allowed to 'see' the track?
 - Slug validation/generation is a whole can of worms i'm not sure I have time to implement today.
 
-
 ### File uploads
  - I have jumped straight to file uploads - if i can define some tests for this and then write the upload endpoint, this will be quite a good user journey/endpoint to have multiple cases being validated.
  - I wasted some time writing some id tags to the files, of course I have no code to parse them. I'm not sure if this is even a requirement, but it might be useful to store somewhere.
+ - The file size limit defined in python is a last line of defence. We may want to define this closer to the user in an nginx config or whatever load balancer we have.
+ - Are file uploads async? I'm not sure about django here - do we accept uploads like this? Do we send the uploads straight to cloud or to a CDN? This is another massive issue I'm not sure I have time for here.
+ - What if the file is huge? We we accept videos?
+ - What if the file is huge? Do we show upload progress?
+ - What if the internet is slow? Do we show upload progress?
 
 ### How to run it
 
+Requires Python 3.12+.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python manage.py migrate
+python manage.py createsuperuser
+python manage.py runserver
+```
+
 ### Key decisions and trade-offs
+
+`Please see the notes section`
 
 ### What you'd do next with more time
 
