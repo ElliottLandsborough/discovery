@@ -73,6 +73,20 @@ _Gaps in the commit history coincide with local environment setup._
    - So any track of 3 min 20 s or longer gets exactly the 30 seconds the brief asks for. A 1-minute track gets 10 s, an 11-second sample gets 5 s.
    - The numbers are constants in `tracks/constants.py`, and `preview_window()` in `tracks/audio.py` is plain arithmetic, so it's tested for every length from 0.1 s to 10 minutes.
 
+### Share links
+ - Links are signed tokens (`/listen/<token>/`) naming the track and the file. They can't be guessed or edited, need no login, and the owner's tier is re-checked on every play, so downgrading turns off premium links straight away.
+ - A user can't reset their links. Once shared, a link works until their tier changes. The simplest fix is a `link_version` counter on the track, included in the token, and bumped by a "reset links" button, so every old link fails at once.
+ - In the future, a user might want 30 different links to the same file, and stats on how many plays each one got, to see who or what is leaky. That means one database row per link (owner's label, play count, revoked flag) and a lookup on every play, instead of the stateless signed tokens used now.
+ - The links are far too long. We could redirect to them from something shorter:
+   - a text slug the user picks, or
+   - one we generate, like `domain.com/username/<16 random characters>`.
+   - Ideally the short code is random and stored in the database, not worked out from the track's ID (e.g. the first 16 characters of a SHA-256 of it): the ID is readable inside today's tokens, so anyone could work out the short link from it.
+   - The redirect should be a 302, not a 301: browsers cache 301s permanently, so a reset or revoked link would keep redirecting from people's caches.
+ - Expiring links (Enterprise) aren't built yet. Two ways I'd consider:
+   - Let the storage do it. S3, and the CDNs in front of it, support time-limited signed URLs, so we'd check access, sign an S3 URL with the chosen expiry, and hand that out. S3 enforces the expiry, and the audio never passes through our servers.
+   - Do it ourselves: a short custom URL backed by a database row with an expiry time. Each play looks it up: within the time limit, serve the file; otherwise record the failure somewhere (useful for the leak stats above) and show a "this link has expired" page.
+   - I'm not sure how cryptographic we need to get. A signed URL with a timestamp (Django's `TimestampSigner`, or S3's own) needs no database at all, but can't be revoked early. The database version can be revoked, counted and logged, at the cost of a lookup per play.
+
 ### How to run it
 
 A full walkthrough on macOS, from a fresh clone to uploading a track and playing its links. Linux is the same apart from installing the tools (`apt install python3.13 python3.13-venv ffmpeg`); Windows is untested.
