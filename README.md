@@ -6,6 +6,14 @@ A Django REST Framework API for musicians to upload tracks and get back links to
 
 A full walkthrough on macOS, from a fresh clone to uploading a track and playing its links. Linux is the same apart from installing the tools (`apt install python3.13 python3.13-venv ffmpeg`); Windows is untested.
 
+**Starting over?** If you already have a copy set up and want to reset it to a fresh clone, run this in the project folder, then carry on from step 3:
+
+```bash
+make clean
+```
+
+It deletes the local database (every user and track), all uploaded and processed audio in `media/`, the virtual environment, and Python and Ruff caches. Your code, `.env` and personal notes aren't touched. It lists what it's about to delete and where, and asks you to confirm first. It only ever works on this project's folder, wherever you run it from. Stop `runserver` first.
+
 **1. Install the tools** (needs [Homebrew](https://brew.sh)):
 
 ```bash

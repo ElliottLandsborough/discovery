@@ -4,6 +4,7 @@
 #   make install   -> create the virtual environment (if missing) and install requirements.txt
 #   make lint      -> check code style and common mistakes with Ruff; changes nothing
 #   make format    -> fix what Ruff can fix automatically and reformat the code
+#   make clean     -> delete everything local development creates, to start again from scratch
 #   make upload    -> pick an audio file in a dialog and upload it as the admin user
 #                     (or skip the dialog: make upload FILE=path/to/song.mp3)
 #
@@ -12,6 +13,12 @@
 #   Installing into it keeps this project's Django/DRF versions separate from the
 #   system/Homebrew Python and from other projects. To rebuild it from scratch,
 #   delete the .venv folder and run make install again. .venv/ is already in .gitignore.
+
+# Absolute path of the folder this Makefile lives in, without a trailing slash.
+# Make runs recipes in whatever folder you ran make from, which isn't always this
+# one (make -f path/to/Makefile ...), so clean uses this to be sure where it is.
+# Must stay above any include, so the last Makefile read is this one.
+PROJECT_DIR := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 
 # Python interpreter used to create the venv. Django 6.1 supports Python 3.12-3.14;
 # 3.13 is used here. Override with: make install PYTHON=python3.12
@@ -30,7 +37,7 @@ RUFF := $(VENV)/bin/ruff
 # The venv's own Python, so commands run with the project's packages.
 PY := $(VENV)/bin/python
 
-.PHONY: install lint format upload
+.PHONY: install lint format upload clean
 
 # Creates the venv the first time it is needed. Make only runs this rule when
 # $(VENV)/bin/activate does not exist yet, so repeat runs skip it.
@@ -70,3 +77,50 @@ format: $(RUFF)
 # The logic lives in tracks/management/commands/upload_track.py.
 upload: $(VENV)/bin/activate
 	$(PY) manage.py upload_track $(FILE)
+
+# clean: delete everything local development creates, leaving the project as a
+# fresh clone would be. Afterwards: make install, then migrate and createsuperuser.
+#   db.sqlite3     the local database: every user and track (can't be undone)
+#   media/         every uploaded and processed audio file
+#   .venv/         the virtual environment (make install rebuilds it)
+#   .ruff_cache/   Ruff's cache
+#   __pycache__/   Python's compiled files, in every folder of the project
+# Each path is named explicitly, rather than `git clean -fdx`, so files git
+# ignores but you want to keep (.env, personal notes) are never touched.
+#
+# Safety checks, in order, before anything is deleted:
+#   1. cd into PROJECT_DIR, so it works on this project wherever make was run from.
+#   2. Refuse unless that folder contains this project's manage.py and tracks/.
+#   3. Refuse a VENV that's empty, absolute or contains "..", so a command-line
+#      override like VENV=/ can't turn rm -rf into a disaster.
+#   4. List what will be deleted and where, then ask. Only y or yes continues;
+#      anything else, including no keyboard at all (a script), cancels.
+#      FORCE=yes skips the question: make clean FORCE=yes
+# The whole recipe is one shell command (the trailing backslashes), so the cd
+# applies to every step, and set -e stops at the first failure.
+clean:
+	@set -e; \
+	cd "$(PROJECT_DIR)"; \
+	if [ ! -f manage.py ] || [ ! -f tracks/models.py ]; then \
+		echo "Refusing to clean: $(PROJECT_DIR) doesn't look like this project."; \
+		exit 1; \
+	fi; \
+	case "$(VENV)" in \
+		""|/*|*..*) echo "Refusing to clean: VENV='$(VENV)' must be a folder inside the project."; exit 1;; \
+	esac; \
+	echo "make clean will permanently delete, in $(PROJECT_DIR):"; \
+	for path in db.sqlite3 media "$(VENV)" .ruff_cache; do \
+		if [ -e "$$path" ]; then echo "  $$path"; fi; \
+	done; \
+	echo "  every __pycache__ folder"; \
+	if [ "$(FORCE)" != "yes" ]; then \
+		printf "Are you sure? [y/N] "; \
+		answer=""; read -r answer || true; \
+		case "$$answer" in \
+			[yY]|[yY][eE][sS]) ;; \
+			*) echo "Cancelled. Nothing was deleted."; exit 1;; \
+		esac; \
+	fi; \
+	rm -rf db.sqlite3 media "$(VENV)" .ruff_cache; \
+	find . -type d -name __pycache__ -prune -exec rm -rf {} +; \
+	echo "Done. Next: make install, then migrate and createsuperuser."
