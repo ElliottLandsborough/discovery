@@ -51,7 +51,8 @@ class Track(models.Model):
     # slug they can define.
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     # Todo: What characters/words/languages are allowed in track slugs?
-    slug = models.SlugField(max_length=64, unique=True, blank=True, null=True)
+    # Unique per owner, not globally: see the constraint in Meta.
+    slug = models.SlugField(max_length=64, blank=True, null=True)
     # One to-many relationship: a user can have many tracks, but a track has only one owner
     owner = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="tracks"
@@ -78,6 +79,10 @@ class Track(models.Model):
     class Meta:
         ordering = ["-created_at"]
         indexes = [models.Index(fields=["owner", "-created_at"])]
+        constraints = [
+            # Two producers can both have an "intro" track; one producer can't have two.
+            models.UniqueConstraint(fields=["owner", "slug"], name="unique_slug_per_owner"),
+        ]
 
     def __str__(self):
         return f"{self.title} ({self.owner})"
