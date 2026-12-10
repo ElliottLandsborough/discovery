@@ -18,8 +18,12 @@ Including another URLconf
 from django.contrib import admin
 from django.urls import include, path
 
+from tracks.views import listen
+
 urlpatterns = [
     path('admin/', admin.site.urls),
     path('api-auth/', include('rest_framework.urls')),
     path('api/', include('tracks.urls')),
+    # Public, shareable links to track files (see tracks/links.py).
+    path('listen/<str:token>/', listen, name='listen'),
 ]

@@ -11,15 +11,18 @@ import mutagen
 import mutagen.mp3
 from django.conf import settings
 from django.contrib.auth.models import User
+from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import SimpleTestCase, override_settings
+from django.urls import reverse
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.test import APITestCase
 
 from .audio import preview_window, process_track, transcode_to_mp3
-from .models import AudioFormat, ProcessingStatus, Track
+from .links import make_token
+from .models import AudioFormat, ProcessingStatus, Profile, Tier, Track
 
 AUDIO_ASSETS = Path(settings.BASE_DIR) / 'assets' / 'audio'
 MP3_ASSET = AUDIO_ASSETS / 'davihugo-think-break-with-amen-break-amen-think-break-457749.mp3'
@@ -444,16 +447,172 @@ class TrackListTests(APITestCase):
     def test_number_of_queries_does_not_grow_with_the_number_of_tracks(self):
         # Guards against the "N+1 queries" problem: a list that runs one extra
         # query per track gets slower with every upload. However many tracks
-        # there are, listing should take the same small number of queries
-        # (here: one to count them for the page, one to fetch the page).
+        # there are, listing should take the same small number of queries:
+        # one to count them for the page, one to fetch the page, and one for
+        # the user's tier (which decides each track's links).
         for number in range(10):
             self.make_track(self.user, f'Track {number}')
-        self.client.force_authenticate(self.user)
+        # A freshly loaded user, as a real request would have: self.user already
+        # holds its profile in memory, which would hide the tier query.
+        self.client.force_authenticate(User.objects.get(pk=self.user.pk))
 
-        with self.assertNumQueries(2):
+        with self.assertNumQueries(3):
             response = self.client.get(self.LIST_URL)
 
         self.assertEqual(len(response.data['results']), 10)
+
+
+@override_settings(MEDIA_ROOT=TEST_MEDIA_ROOT)
+class TrackLinkTests(APITestCase):
+    """Each tier gets the right links, and the links work for anyone who has them.
+
+    Tracks are built straight in the database with small placeholder files, so
+    these tests are about links and access, not about upload or ffmpeg.
+    """
+
+    LIST_URL = '/api/tracks/'
+
+    def setUp(self):
+        self.user = User.objects.create_user('musician', password='correct-password')
+
+    def set_tier(self, user, tier):
+        Profile.objects.filter(user=user).update(tier=tier)
+
+    def make_ready_track(self, owner, title='Demo'):
+        """A processed track whose three files hold recognisable bytes."""
+        track = Track(
+            owner=owner,
+            title=title,
+            original_filename='demo.wav',
+            format=AudioFormat.WAV,
+            file_size_bytes=14,
+            status=ProcessingStatus.READY,
+        )
+        track.original_file.save('original.wav', ContentFile(b'original-bytes'), save=False)
+        track.preview_file.save('preview.mp3', ContentFile(b'preview-bytes'), save=False)
+        track.stream_file.save('stream.mp3', ContentFile(b'stream-bytes'), save=False)
+        track.save()
+        return track
+
+    def links_in_list(self):
+        """The links the owner sees for their (only) track in GET /api/tracks/."""
+        # Load the user fresh, as a real request does, so a tier changed with
+        # set_tier() is seen (self.user still holds its old profile in memory).
+        self.client.force_authenticate(User.objects.get(pk=self.user.pk))
+        response = self.client.get(self.LIST_URL)
+        self.client.force_authenticate(None)  # log out again: links are for strangers
+        return response.data['results'][0]['links']
+
+    def fetch(self, url):
+        """Fetch a link as an anonymous visitor; returns (status, body bytes)."""
+        response = self.client.get(url)
+        body = b''.join(response.streaming_content) if response.status_code == 200 else b''
+        return response.status_code, body
+
+    # --- Which links each tier gets ---
+
+    def test_basic_gets_only_the_preview_link(self):
+        self.make_ready_track(self.user)
+
+        self.assertEqual(set(self.links_in_list()), {'preview'})
+
+    def test_premium_gets_preview_stream_and_original_links(self):
+        self.set_tier(self.user, Tier.PREMIUM)
+        self.make_ready_track(self.user)
+
+        self.assertEqual(set(self.links_in_list()), {'preview', 'stream', 'original'})
+
+    def test_enterprise_gets_everything_premium_gets(self):
+        self.set_tier(self.user, Tier.ENTERPRISE)
+        self.make_ready_track(self.user)
+
+        self.assertEqual(set(self.links_in_list()), {'preview', 'stream', 'original'})
+
+    def test_no_links_to_files_that_dont_exist_yet(self):
+        # A track still waiting for processing has an original but no preview.
+        self.set_tier(self.user, Tier.PREMIUM)
+        track = self.make_ready_track(self.user)
+        Track.objects.filter(pk=track.pk).update(
+            preview_file='', stream_file='', status=ProcessingStatus.PENDING
+        )
+
+        self.assertEqual(set(self.links_in_list()), {'original'})
+
+    # --- The links themselves ---
+
+    def test_links_play_the_right_file_for_anyone_without_logging_in(self):
+        self.set_tier(self.user, Tier.PREMIUM)
+        self.make_ready_track(self.user)
+        links = self.links_in_list()
+
+        # self.client is logged out here: these are what a stranger would get.
+        expected = {
+            'preview': b'preview-bytes',
+            'stream': b'stream-bytes',
+            'original': b'original-bytes',
+        }
+        for kind, body in expected.items():
+            with self.subTest(link=kind):
+                self.assertEqual(self.fetch(links[kind]), (200, body))
+
+    def test_links_are_absolute_urls_a_musician_can_paste_anywhere(self):
+        self.make_ready_track(self.user)
+
+        self.assertTrue(self.links_in_list()['preview'].startswith('http://testserver/listen/'))
+
+    def test_audio_is_served_as_audio_with_a_readable_file_name(self):
+        self.make_ready_track(self.user, title='Think Break')
+
+        response = self.client.get(self.links_in_list()['preview'])
+
+        self.assertEqual(response['Content-Type'], 'audio/mpeg')
+        # Played in the browser (inline), with a sensible name if it's saved.
+        self.assertEqual(
+            response['Content-Disposition'], 'inline; filename="think-break-preview.mp3"'
+        )
+
+    # --- What links must not allow ---
+
+    def test_an_edited_or_made_up_token_is_refused(self):
+        self.make_ready_track(self.user)
+        preview_link = self.links_in_list()['preview']
+        # Change one character of the token: the signature no longer matches.
+        token = preview_link.rstrip('/').rsplit('/', 1)[1]
+        edited = token[:-1] + ('A' if token[-1] != 'A' else 'B')
+
+        self.assertEqual(self.fetch(f'/listen/{edited}/')[0], 404)
+        self.assertEqual(self.fetch('/listen/not-a-real-token/')[0], 404)
+
+    def test_basic_track_cant_be_streamed_even_with_a_validly_signed_stream_link(self):
+        # Belt and braces: even a correctly signed stream link (say, made before
+        # a bug fix) is refused, because the owner's tier is checked on every play.
+        track = self.make_ready_track(self.user)
+        stream_link = reverse('listen', args=[make_token(track, 'stream')])
+
+        self.assertEqual(self.fetch(stream_link)[0], 404)
+
+    def test_downgrading_turns_off_links_the_new_tier_doesnt_include(self):
+        self.set_tier(self.user, Tier.PREMIUM)
+        self.make_ready_track(self.user)
+        links = self.links_in_list()
+        self.assertEqual(self.fetch(links['stream'])[0], 200)
+
+        self.set_tier(self.user, Tier.BASIC)
+
+        # Already-shared premium links stop working at once...
+        self.assertEqual(self.fetch(links['stream'])[0], 404)
+        self.assertEqual(self.fetch(links['original'])[0], 404)
+        # ...while the preview, which Basic still includes, keeps working.
+        self.assertEqual(self.fetch(links['preview'])[0], 200)
+
+    def test_refusals_look_the_same_as_a_missing_track(self):
+        # A deleted track and a forbidden file both give 404, so a stranger
+        # can't use the responses to learn which tracks exist.
+        track = self.make_ready_track(self.user)
+        preview_link = self.links_in_list()['preview']
+        track.delete()
+
+        self.assertEqual(self.fetch(preview_link)[0], 404)
 
 
 class PreviewWindowTests(SimpleTestCase):

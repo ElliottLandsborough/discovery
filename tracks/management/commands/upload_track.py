@@ -134,7 +134,9 @@ class Command(BaseCommand):
                 {'title': title, 'file': audio},
                 format='multipart',
                 # The test client's default host, 'testserver', isn't in ALLOWED_HOSTS.
-                HTTP_HOST='127.0.0.1',
+                # The dev server's address also makes the returned share links
+                # point at `python manage.py runserver`.
+                HTTP_HOST='127.0.0.1:8000',
             )
 
         if response.status_code != 201:
@@ -157,9 +159,16 @@ class Command(BaseCommand):
                 f'{track["file_size_bytes"]:,} bytes), id {track["id"]}.'
             )
         )
+        if track['status'] != 'ready':
+            self.stdout.write(self.style.WARNING(f'Processing status: {track["status"]}'))
+        # Which links appear depends on the user's tier (Basic: preview only).
+        self.stdout.write(f'Share links ({user.profile.get_tier_display()} tier):')
+        for kind, url in track['links'].items():
+            self.stdout.write(f'  {kind:<9} {url}')
         self.stdout.write(
-            f'See it in your track list: {LIST_URL}\n'
-            f'(needs `python manage.py runserver` running, and you logged in as {user.username})'
+            f'Track list: {LIST_URL}\n'
+            f'(needs `python manage.py runserver` running; the list also needs you '
+            f"logged in as {user.username}, the share links don't)"
         )
 
     def get_user(self, username):

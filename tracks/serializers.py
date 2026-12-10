@@ -3,6 +3,7 @@ from rest_framework import serializers
 from .audio import detect_format
 from .checksums import sha256_of
 from .constants import MAX_UPLOAD_BYTES
+from .links import links_for
 from .models import Track
 
 
@@ -14,6 +15,8 @@ class TrackSerializer(serializers.ModelSerializer):
     """
 
     file = serializers.FileField(write_only=True)
+    # Shareable links to this track's files: which ones depends on the tier.
+    links = serializers.SerializerMethodField()
 
     class Meta:
         model = Track
@@ -27,6 +30,7 @@ class TrackSerializer(serializers.ModelSerializer):
             'checksum_sha256',
             'duration_seconds',
             'status',
+            'links',
             'created_at',
         ]
         # Everything except title and file is worked out by the server.
@@ -40,6 +44,13 @@ class TrackSerializer(serializers.ModelSerializer):
             'status',
             'created_at',
         ]
+
+    def get_links(self, track):
+        # Tracks are only ever shown to their owner, so the requester's tier is
+        # the owner's tier. request.user caches its profile after the first track,
+        # so a whole page of tracks costs one extra query, not one per track.
+        request = self.context['request']
+        return links_for(track, request.user.profile.tier, request)
 
     def validate_file(self, uploaded_file):
         if uploaded_file.size > MAX_UPLOAD_BYTES:
