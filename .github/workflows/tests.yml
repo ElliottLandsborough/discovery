@@ -1,0 +1,40 @@
+# Runs the linter and the test suite on every push and pull request.
+# Uses the same make targets as local development, so CI and your machine
+# can't drift apart.
+name: Tests
+
+on:
+  push:
+  pull_request:
+
+# Read-only: this workflow only needs to check out the code.
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          # Django 6.1 supports Python 3.12 to 3.14; the project uses 3.13.
+          python-version: '3.13'
+          # Reuse downloaded packages between runs while the requirements don't change.
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      # The app and the tests convert audio with ffmpeg (including the MP3 encoder).
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
+      # PYTHON=python: the Makefile defaults to python3.13 (a Homebrew name);
+      # setup-python makes plain `python` the right version here.
+      - name: Lint
+        run: make lint PYTHON=python
+
+      - name: Test
+        run: make test PYTHON=python

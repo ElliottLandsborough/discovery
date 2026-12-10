@@ -2,6 +2,7 @@
 #
 # Usage:
 #   make install   -> create the virtual environment (if missing) and install requirements.txt
+#   make test      -> run the test suite (needs ffmpeg installed)
 #   make lint      -> check code style and common mistakes with Ruff; changes nothing
 #   make format    -> fix what Ruff can fix automatically and reformat the code
 #   make clean     -> delete everything local development creates, to start again from scratch
@@ -37,7 +38,7 @@ RUFF := $(VENV)/bin/ruff
 # The venv's own Python, so commands run with the project's packages.
 PY := $(VENV)/bin/python
 
-.PHONY: install lint format upload clean
+.PHONY: install test lint format upload clean
 
 # Creates the venv the first time it is needed. Make only runs this rule when
 # $(VENV)/bin/activate does not exist yet, so repeat runs skip it.
@@ -56,6 +57,12 @@ install: $(VENV)/bin/activate
 $(RUFF): requirements-dev.txt | $(VENV)/bin/activate
 	$(PIP) install -r requirements-dev.txt
 	touch $(RUFF)
+
+# test: run every test. Depends on $(RUFF) because that rule installs
+# requirements-dev.txt, which includes the app's own requirements.txt.
+# The GitHub Actions workflow (.github/workflows/tests.yml) runs this too.
+test: $(RUFF)
+	$(PY) manage.py test
 
 # lint: report problems without changing any files, and fail if there are any.
 # This is the command a CI job or pre-commit hook would run.

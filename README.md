@@ -114,7 +114,7 @@ Set it back to Basic and the stream and original links stop working, even ones a
 - **List** your tracks with `GET /api/tracks/`: only your own, newest first, 50 per page, with duration, format, status and links.
 - **Processing** with ffmpeg: the duration is read, then a preview clip and a full-length stream are made, both 128 kbps MP3s.
 - **Tiers:** every user has a tier (Basic by default, changed in the admin). Basic gets a preview link; Premium and Enterprise also get stream and original links. Links work without logging in, and the tier is checked again on every play.
-- **Extras:** `make install`, `make lint`, `make format`, `make upload`, and a development-only page listing every track at `/debug/tracks/`.
+- **Extras:** GitHub Actions runs `make lint` and `make test` on every push and pull request. `make install`, `make test`, `make lint`, `make format`, `make upload`, `make clean`, and a development-only page listing every track at `/debug/tracks/`.
 - **Tests:** 45, run with `python manage.py test`.
 
 ### What still needs to be done
@@ -191,6 +191,8 @@ _Gaps in the commit history coincide with local environment setup._
 ### Share links
  - Links are signed tokens (`/listen/<token>/`) naming the track and the file. They can't be guessed or edited, need no login, and the owner's tier is re-checked on every play, so downgrading turns off premium links straight away.
  - A user can't reset their links. Once shared, a link works until their tier changes.
+ - There is exactly one link per file per track: one preview link, one stream link and one original link. This project has absolutely no ability for a user to have more than one link per song.
+ - Tiers stack, so a higher tier user can already share what a lower tier gets: a Premium user can send someone just the preview link. What they can't do is create a separate link of a lower tier, e.g. a new preview-only link for one person, with its own expiry or stats.
  - What I went with for now:
    - The token is signed with Django's `Signer`, without a timestamp, so the same file always gets the same link. (The first version used `signing.dumps()`, which adds the time, and the link changed on every page refresh.)
    - The token is signed, not encrypted: anyone can read the track's UUID and file kind inside it, they just can't change them.
@@ -214,6 +216,7 @@ _Gaps in the commit history coincide with local environment setup._
    - Do it ourselves: a short custom URL backed by a database row with an expiry time. Each play looks it up: within the time limit, serve the file; otherwise record the failure somewhere (useful for the leak stats below) and show a "this link has expired" page.
    - I'm not sure how cryptographic we need to get. A signed URL with a timestamp (Django's `TimestampSigner`, or S3's own) needs no database at all, but can't be revoked early. The database version can be revoked, counted and logged, at the cost of a lookup per play.
  - **Resetting links.** The simplest fix is a `link_version` counter on the track, included in the token, and bumped by a "reset links" button, so every old link fails at once.
+ - **More than one link per song.** A user of a higher tier should be able to create links of the tier below them if they want, e.g. an Enterprise user making a preview-only link for a blog and a full-stream link for a label. That means links become their own thing, not just worked out from the track.
  - **Per-link stats.** In the future, a user might want 30 different links to the same file, and stats on how many plays each one got, to see who or what is leaky. That means one database row per link (owner's label, play count, revoked flag) and a lookup on every play, instead of the stateless signed tokens used now.
  - **Shorter links.** The links are far too long. We could redirect to them from something shorter:
    - a text slug the user picks, or
@@ -227,7 +230,6 @@ _Gaps in the commit history coincide with local environment setup._
  - **Full validation.** Have ffmpeg decode the whole file on upload, not just check the first 12 bytes.
  - **Deleting tracks deletes the database rows but not the files on disk.** Needs cleaning up.
  - **Checksum scan.** A job that re-hashes every stored file and reports anything that doesn't match its saved SHA-256. Checksums kept in the same database as the files only help if an attacker can reach the files but not the database, so they could live somewhere separate, or use storage that can't be overwritten (S3 Object Lock or versioning).
- - **CI.** Run `make lint` and the tests on every push (GitHub Actions), with ffmpeg installed.
  - **Logging and monitoring.** Processing failures are logged, but nothing collects them or alerts on them yet.
 
 ## AI tools
