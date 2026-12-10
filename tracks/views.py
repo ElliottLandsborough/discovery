@@ -1,6 +1,7 @@
 from rest_framework import mixins, viewsets
 from rest_framework.parsers import FormParser, MultiPartParser
 
+from .audio import process_track
 from .models import Track
 from .serializers import TrackSerializer
 
@@ -21,4 +22,10 @@ class TrackViewSet(mixins.CreateModelMixin, mixins.ListModelMixin, viewsets.Gene
 
     def perform_create(self, serializer):
         # The owner is whoever is logged in, never a value from the request.
-        serializer.save(owner=self.request.user)
+        track = serializer.save(owner=self.request.user)
+        # Runs during the request for now. With bigger files this would be queued
+        # for a background worker instead, and the response would say 'pending'.
+        process_track(track.id)
+        # process_track loads and saves its own copy of the track; reload this
+        # one so the response shows the duration and status it just set.
+        track.refresh_from_db()

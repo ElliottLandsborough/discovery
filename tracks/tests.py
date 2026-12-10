@@ -13,7 +13,7 @@ from rest_framework import status
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.test import APITestCase
 
-from .models import AudioFormat, Track
+from .models import AudioFormat, ProcessingStatus, Track
 
 AUDIO_ASSETS = Path(settings.BASE_DIR) / 'assets' / 'audio'
 MP3_ASSET = AUDIO_ASSETS / 'davihugo-think-break-with-amen-break-amen-think-break-457749.mp3'
@@ -112,6 +112,11 @@ class TrackUploadTests(APITestCase):
         self.assertEqual(track.file_size_bytes, MP3_ASSET.stat().st_size)
         # The file was actually written to storage, not just recorded in the database.
         self.assertTrue(track.original_file.storage.exists(track.original_file.name))
+        # Processing ran during the upload: the duration was read from the file
+        # itself (11.37 s), and the response already shows it.
+        self.assertEqual(track.status, ProcessingStatus.READY)
+        self.assertAlmostEqual(track.duration_seconds, 11.37, places=2)
+        self.assertAlmostEqual(response.data['duration_seconds'], 11.37, places=2)
 
     # The same checks as the MP3 test, for the other accepted format.
     def test_user_can_upload_wav(self):
@@ -126,6 +131,32 @@ class TrackUploadTests(APITestCase):
         self.assertEqual(track.original_filename, WAV_ASSET.name)
         self.assertEqual(track.file_size_bytes, WAV_ASSET.stat().st_size)
         self.assertTrue(track.original_file.storage.exists(track.original_file.name))
+        # The Funky Drummer clip is 2.35 s long.
+        self.assertEqual(track.status, ProcessingStatus.READY)
+        self.assertAlmostEqual(track.duration_seconds, 2.35, places=2)
+
+    def test_upload_is_kept_when_processing_fails(self):
+        """A file that passes the upload checks but can't be processed is still saved,
+        marked failed, rather than the whole upload erroring."""
+        self.client.force_authenticate(self.user)
+
+        # Simulate a file mutagen can't read. Patched where process_track looks it up.
+        with (
+            patch('tracks.audio.read_duration', side_effect=ValueError('unreadable')),
+            # The failure is logged with the track's ID; assertLogs checks that,
+            # and also keeps the traceback out of the test output.
+            self.assertLogs('tracks.audio', level='ERROR') as logs,
+        ):
+            response = self.upload(MP3_ASSET)
+
+        # The upload itself succeeded: the file was valid and has been stored.
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        track = Track.objects.get()
+        # Processing didn't: the track says so, with no made-up duration.
+        self.assertEqual(track.status, ProcessingStatus.FAILED)
+        self.assertIsNone(track.duration_seconds)
+        self.assertEqual(response.data['status'], 'failed')
+        self.assertIn(str(track.id), logs.output[0])
 
     def test_text_file_renamed_as_audio_is_rejected(self):
         """The file's contents decide its format, not its name."""

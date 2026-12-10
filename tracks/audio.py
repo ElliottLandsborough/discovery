@@ -1,6 +1,12 @@
 """Audio handling, kept separate from the API so it can later run in a worker."""
 
-from .models import AudioFormat
+import logging
+
+import mutagen
+
+from .models import AudioFormat, ProcessingStatus, Track
+
+logger = logging.getLogger(__name__)
 
 
 def detect_format(uploaded_file):
@@ -23,3 +29,40 @@ def detect_format(uploaded_file):
     if len(header) >= 2 and header[0] == 0xFF and (header[1] & 0xE0) == 0xE0:
         return AudioFormat.MP3
     return None
+
+
+def read_duration(track):
+    """Return the track's length in seconds, read from the stored original file.
+
+    mutagen reads MP3 and WAV headers in pure Python, with no ffmpeg needed.
+    The file is opened through Django's storage, so this works unchanged if
+    files move from local disk to S3.
+    """
+    with track.original_file.open('rb') as audio:
+        info = mutagen.File(audio)
+    if info is None:
+        raise ValueError('mutagen could not read the file as audio')
+    return info.info.length
+
+
+def process_track(track_id):
+    """Process an uploaded track and mark it ready, or failed if anything goes wrong.
+
+    Takes an ID rather than a Track so it can become a background task (Celery,
+    or Django's tasks framework) without changing its signature: a worker is
+    handed an ID, not a live Python object.
+
+    STUB: for now this only reads the duration. Still to come here: the
+    30-second preview and the full-length 128 kbps MP3, e.g. with pydub + ffmpeg:
+        AudioSegment.from_file(path)[:30_000].export(..., format='mp3', bitrate='128k')
+    """
+    track = Track.objects.get(pk=track_id)
+    try:
+        track.duration_seconds = read_duration(track)
+        track.status = ProcessingStatus.READY
+    except Exception:
+        # One bad file shouldn't break the upload or the list: record the failure
+        # on the track, and log the details for whoever investigates.
+        logger.exception('Processing failed for track %s', track_id)
+        track.status = ProcessingStatus.FAILED
+    track.save(update_fields=['duration_seconds', 'status', 'updated_at'])
