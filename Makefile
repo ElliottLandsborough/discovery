@@ -4,6 +4,7 @@
 #   make install   -> create the virtual environment (if missing) and install requirements.txt
 #   make test      -> run the test suite (needs ffmpeg installed)
 #   make coverage  -> run the test suite and measure which lines it covers
+#   make docker-test -> build the test image (Dockerfile) and run make coverage in it
 #   make lint      -> check code style and common mistakes with Ruff; changes nothing
 #   make format    -> fix what Ruff can fix automatically and reformat the code
 #   make clean     -> delete everything local development creates, to start again from scratch
@@ -39,7 +40,7 @@ RUFF := $(VENV)/bin/ruff
 # The venv's own Python, so commands run with the project's packages.
 PY := $(VENV)/bin/python
 
-.PHONY: install test coverage lint format upload clean
+.PHONY: install test coverage docker-test lint format upload clean
 
 # Creates the venv the first time it is needed. Make only runs this rule when
 # $(VENV)/bin/activate does not exist yet, so repeat runs skip it.
@@ -76,6 +77,12 @@ coverage: $(RUFF)
 	$(PY) -m coverage run manage.py test
 	$(PY) -m coverage report
 	$(PY) -m coverage xml
+
+# docker-test: the same run as CI, in the test image (needs Docker running).
+# Python, ffmpeg and the packages come from the image, not this machine.
+docker-test:
+	docker build --tag discovery-tests .
+	docker run --rm discovery-tests
 
 lint: $(RUFF)
 	$(RUFF) check .

@@ -1,0 +1,15 @@
+# Kept out of the Docker build: local environments, data, caches and anything
+# private. The image only needs the code, the requirements and the test assets.
+.git
+.github
+.venv
+media
+db.sqlite3
+.env
+NOTES.md
+.DS_Store
+**/__pycache__
+*.pyc
+.ruff_cache
+.coverage
+coverage.xml

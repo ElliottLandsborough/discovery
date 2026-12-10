@@ -1,47 +1,66 @@
-# Runs the linter and the test suite on every push and pull request, and
-# uploads test coverage to Codecov.
-# Uses the same make targets as local development, so CI and your machine
-# can't drift apart.
+# Lints and tests the code on every push to main and every pull request, inside
+# the test image built from the Dockerfile, then uploads coverage to Codecov.
+# The image runs the same make targets as local development, so CI, Docker and
+# your machine can't drift apart.
 name: Tests
 
 on:
   push:
+    branches: [main]
   pull_request:
 
 # Read-only: this workflow only needs to check out the code.
 permissions:
   contents: read
 
+# A newer push to the same branch or pull request cancels the run in progress.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
-      - uses: actions/checkout@v7
-
-      - uses: actions/setup-python@v7
+      # Actions are pinned to a full commit SHA, so a moved tag can't change what
+      # runs here. The comment gives the release it points to.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Django 6.1 supports Python 3.12 to 3.14; the project uses 3.13.
-          python-version: '3.13'
-          # Reuse downloaded packages between runs while the requirements don't change.
-          cache: pip
-          cache-dependency-path: requirements*.txt
+          # Nothing later pushes, so don't leave the token in .git/config.
+          persist-credentials: false
 
-      # The app and the tests convert audio with ffmpeg (including the MP3 encoder).
-      - name: Install ffmpeg
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
-      # PYTHON=python: the Makefile defaults to python3.13 (a Homebrew name);
-      # setup-python makes plain `python` the right version here.
+      # Builds the test image. Layers are cached between runs, so Python, ffmpeg
+      # and the packages are only installed again when the Dockerfile or the
+      # requirements change. load: true makes the image available to docker run.
+      - name: Build test image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          push: false
+          tags: discovery-tests
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
       - name: Lint
-        run: make lint PYTHON=python
+        run: docker run --rm discovery-tests make lint VENV=/opt/venv
 
-      # Runs the tests under coverage.py and writes coverage.xml.
+      # The image's default command runs the tests under coverage and writes
+      # /app/coverage.xml; docker cp copies it out for the Codecov upload.
       - name: Test
-        run: make coverage PYTHON=python
+        run: |
+          docker run --name tests discovery-tests
+          docker cp tests:/app/coverage.xml coverage.xml
+          docker rm tests
 
       - name: Upload coverage reports to Codecov
-        uses: codecov/codecov-action@v5
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
+          files: coverage.xml
+          # Upload only that file, rather than searching the checkout for reports.
+          disable_search: true
