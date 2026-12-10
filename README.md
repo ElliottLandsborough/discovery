@@ -38,6 +38,8 @@ If you use pydub, you'll need ffmpeg installed (`brew install ffmpeg` or `apt in
 
 ## Notes
 
+_Gaps in the commit history coincide with local environment setup._
+
 ### Black Sabbath - No More `Tiers`
  - Why would a user's account tier be in a Profile model, why not in, for example, their subscription model? Maybe their subscription has more than one row? Why not just a new column in the user model? I don't know the Django way, and I also don't know how these users will be allocated their tiers?
  - When a user joins do their default to 'basic tier' or 'no tier'? Do they join first, pay after, or pay and join at the same time? At what point does their card get denied/accepted?
