@@ -61,6 +61,8 @@ _Gaps in the commit history coincide with local environment setup._
 ### Processing a track
  - First track info item saved is the length
  - Get an sha256 checksum of the original
+ - We convert and cut files where needed
+ - My demo files aren't 30 seconds long even when combined...
 
 ### How to run it
 
@@ -69,6 +71,7 @@ Requires Python 3.12+.
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
+brew install ffmpeg
 pip install -r requirements.txt
 python manage.py migrate
 python manage.py createsuperuser

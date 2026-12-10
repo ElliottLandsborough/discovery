@@ -1,9 +1,14 @@
 """Audio handling, kept separate from the API so it can later run in a worker."""
 
 import logging
+import subprocess
+import tempfile
+from pathlib import Path
 
 import mutagen
+from django.core.files import File
 
+from .constants import MP3_BITRATE, PREVIEW_SECONDS
 from .models import AudioFormat, ProcessingStatus, Track
 
 logger = logging.getLogger(__name__)
@@ -45,24 +50,80 @@ def read_duration(track):
     return info.info.length
 
 
+def transcode_to_mp3(source_path, output_path, max_seconds=None):
+    """Encode any audio ffmpeg can read as a constant 128 kbps MP3.
+
+    Calls ffmpeg directly rather than through pydub: ffmpeg streams the file
+    instead of loading it all into memory, and it saves two dependencies.
+
+    ffmpeg errors are not handled here: a valid upload is assumed to convert.
+    check=True turns a failure into a CalledProcessError, so it surfaces rather
+    than leaving a missing or half-written file. Known gaps to fix when they
+    come up: uploads with more channels or a higher sample rate than MP3
+    supports (ffmpeg usually adapts these itself), very long files that make
+    the upload request slow, and ffmpeg not being installed at all.
+    """
+    command = [
+        'ffmpeg',
+        '-nostdin',  # never wait for keyboard input
+        '-y',  # overwrite the (empty) output file
+        '-loglevel', 'error',
+        '-i', str(source_path),
+        '-vn',  # drop embedded cover art, which MP3 uploads often carry
+    ]  # fmt: skip
+    if max_seconds is not None:
+        command += ['-t', str(max_seconds)]  # stop after this many seconds
+    command += [
+        '-codec:a', 'libmp3lame',
+        '-b:a', MP3_BITRATE,  # a fixed bitrate makes LAME encode CBR
+        str(output_path),
+    ]  # fmt: skip
+    subprocess.run(command, check=True, capture_output=True)
+
+
+def make_listening_files(track):
+    """Create the 30-second preview and the full-length stream, both 128 kbps MP3s."""
+    with tempfile.TemporaryDirectory() as workdir:
+        workdir = Path(workdir)
+        # ffmpeg needs a real file path. Copying out of storage first keeps this
+        # working when files live in S3 rather than on local disk.
+        source = workdir / f'original.{track.format}'
+        with track.original_file.open('rb') as original, source.open('wb') as copy:
+            for chunk in original.chunks():
+                copy.write(chunk)
+
+        outputs = [
+            (track.preview_file, 'preview.mp3', PREVIEW_SECONDS),
+            (track.stream_file, 'stream.mp3', None),
+        ]
+        for field, name, max_seconds in outputs:
+            encoded = workdir / name
+            transcode_to_mp3(source, encoded, max_seconds=max_seconds)
+            if field:
+                # Reprocessing: remove the old file first, or storage would keep it and
+                # save the new one under a different, randomly suffixed name.
+                field.delete(save=False)
+            with encoded.open('rb') as mp3:
+                field.save(name, File(mp3), save=False)
+
+
 def process_track(track_id):
     """Process an uploaded track and mark it ready, or failed if anything goes wrong.
 
     Takes an ID rather than a Track so it can become a background task (Celery,
     or Django's tasks framework) without changing its signature: a worker is
     handed an ID, not a live Python object.
-
-    STUB: for now this only reads the duration. Still to come here: the
-    30-second preview and the full-length 128 kbps MP3, e.g. with pydub + ffmpeg:
-        AudioSegment.from_file(path)[:30_000].export(..., format='mp3', bitrate='128k')
     """
     track = Track.objects.get(pk=track_id)
     try:
         track.duration_seconds = read_duration(track)
+        make_listening_files(track)
         track.status = ProcessingStatus.READY
     except Exception:
         # One bad file shouldn't break the upload or the list: record the failure
         # on the track, and log the details for whoever investigates.
         logger.exception('Processing failed for track %s', track_id)
         track.status = ProcessingStatus.FAILED
-    track.save(update_fields=['duration_seconds', 'status', 'updated_at'])
+    track.save(
+        update_fields=['duration_seconds', 'preview_file', 'stream_file', 'status', 'updated_at']
+    )

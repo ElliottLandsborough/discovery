@@ -1,10 +1,14 @@
 import hashlib
+import os
 import shutil
+import subprocess
 import tempfile
 from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
 
+import mutagen
+import mutagen.mp3
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -14,6 +18,7 @@ from rest_framework import status
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.test import APITestCase
 
+from .audio import process_track
 from .models import AudioFormat, ProcessingStatus, Track
 
 AUDIO_ASSETS = Path(settings.BASE_DIR) / 'assets' / 'audio'
@@ -155,6 +160,97 @@ class TrackUploadTests(APITestCase):
         with track.original_file.open('rb') as stored:
             self.assertEqual(hashlib.sha256(stored.read()).hexdigest(), expected)
 
+    def assert_is_128k_mp3(self, stored_file, expected_seconds):
+        """Check a stored file against the spec: an MP3, at a constant 128 kbps,
+        of the expected length. Read with mutagen, independently of ffmpeg."""
+        with stored_file.open('rb') as audio:
+            parsed = mutagen.File(audio)
+        self.assertIsInstance(parsed, mutagen.mp3.MP3)
+        # mutagen works the bitrate out from the file, so very short files can
+        # come out as 127999; rounding to whole kbps allows for that.
+        self.assertEqual(round(parsed.info.bitrate / 1000), 128)
+        self.assertEqual(parsed.info.bitrate_mode, mutagen.mp3.BitrateMode.CBR)
+        # MP3 encoding pads the end slightly (a few hundredths of a second).
+        self.assertAlmostEqual(parsed.info.length, expected_seconds, delta=0.1)
+
+    def test_processing_creates_128k_mp3s_next_to_the_original(self):
+        self.client.force_authenticate(self.user)
+
+        self.upload(WAV_ASSET)
+
+        track = Track.objects.get()
+        folder = f'tracks/{self.user.pk}/{track.id}'
+        # One folder per track, with fixed names chosen by the server.
+        self.assertEqual(track.original_file.name, f'{folder}/original.wav')
+        self.assertEqual(track.preview_file.name, f'{folder}/preview.mp3')
+        self.assertEqual(track.stream_file.name, f'{folder}/stream.mp3')
+        # The WAV was transcoded, not copied: both are 128 kbps MP3s. The clip is
+        # only 2.35 s, shorter than a preview, so the preview is all of it.
+        self.assert_is_128k_mp3(track.preview_file, expected_seconds=2.35)
+        self.assert_is_128k_mp3(track.stream_file, expected_seconds=2.35)
+
+    def test_mp3_uploads_are_re_encoded_at_128k(self):
+        # The test MP3 is 256 kbps; the brief wants 128 kbps for every listening file.
+        self.client.force_authenticate(self.user)
+
+        self.upload(MP3_ASSET)
+
+        track = Track.objects.get()
+        self.assert_is_128k_mp3(track.preview_file, expected_seconds=11.37)
+        self.assert_is_128k_mp3(track.stream_file, expected_seconds=11.37)
+
+    def test_preview_is_cut_to_30_seconds_and_stream_is_full_length(self):
+        # Both test assets are under 30 s, so generate a 45 s tone with ffmpeg.
+        with tempfile.TemporaryDirectory() as workdir:
+            long_wav = Path(workdir) / 'long.wav'
+            subprocess.run(
+                ['ffmpeg', '-nostdin', '-loglevel', 'error',
+                 '-f', 'lavfi', '-i', 'sine=frequency=440:duration=45', str(long_wav)],
+                check=True,
+            )  # fmt: skip
+            self.client.force_authenticate(self.user)
+
+            self.upload(long_wav)
+
+        track = Track.objects.get()
+        self.assertAlmostEqual(track.duration_seconds, 45, delta=0.1)
+        self.assert_is_128k_mp3(track.preview_file, expected_seconds=30)
+        self.assert_is_128k_mp3(track.stream_file, expected_seconds=45)
+
+    def test_stored_files_are_not_readable_by_other_users_on_the_server(self):
+        self.client.force_authenticate(self.user)
+
+        self.upload(MP3_ASSET)
+
+        track = Track.objects.get()
+        # 0o640: the app's user can read and write, its group can read, everyone
+        # else nothing. Django's default would be 0o644, readable by all.
+        for stored in (track.original_file, track.preview_file, track.stream_file):
+            with self.subTest(file=stored.name):
+                self.assertEqual(os.stat(stored.path).st_mode & 0o777, 0o640)
+        # 0o750 on the track's folder: other users can't even list what's in it.
+        folder = Path(track.original_file.path).parent
+        self.assertEqual(os.stat(folder).st_mode & 0o777, 0o750)
+
+    def test_reprocessing_replaces_copies_instead_of_piling_them_up(self):
+        self.client.force_authenticate(self.user)
+        self.upload(MP3_ASSET)
+        track = Track.objects.get()
+
+        # e.g. after fixing a processing bug, every track is processed again.
+        process_track(track.id)
+
+        track.refresh_from_db()
+        # Same names as before, not preview_a1B2c3.mp3 next to a stale preview.mp3...
+        self.assertEqual(Path(track.preview_file.name).name, 'preview.mp3')
+        self.assertEqual(Path(track.stream_file.name).name, 'stream.mp3')
+        # ...and nothing else left in the folder.
+        folder = Path(track.original_file.path).parent
+        self.assertEqual(
+            sorted(f.name for f in folder.iterdir()),
+            ['original.mp3', 'preview.mp3', 'stream.mp3'],
+        )
+
     def test_upload_is_kept_when_processing_fails(self):
         """A file that passes the upload checks but can't be processed is still saved,
         marked failed, rather than the whole upload erroring."""
@@ -175,6 +271,8 @@ class TrackUploadTests(APITestCase):
         # Processing didn't: the track says so, with no made-up duration.
         self.assertEqual(track.status, ProcessingStatus.FAILED)
         self.assertIsNone(track.duration_seconds)
+        self.assertFalse(track.preview_file)
+        self.assertFalse(track.stream_file)
         self.assertEqual(response.data['status'], 'failed')
         self.assertIn(str(track.id), logs.output[0])
 

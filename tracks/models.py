@@ -31,18 +31,28 @@ class ProcessingStatus(models.TextChoices):
     FAILED = "failed", "Failed"
 
 
-# Files are stored under paths built from the owner and track IDs; the user's
-# filename never touches the disk path. format must be set before saving.
+# Every file for a track lives in one folder, so deleting a track is one folder:
+#   tracks/<owner id>/<track id>/original.wav, preview.mp3, stream.mp3
+# The user's filename never touches the disk path. The track ID is a random UUID,
+# so paths can't be guessed, but that's a second layer only: files are never
+# served directly, and access is checked by the API.
+def track_folder(instance):
+    return f"tracks/{instance.owner_id}/{instance.id}"
+
+
+# format must be set before saving.
 def upload_path(instance, filename):
-    return f"tracks/{instance.owner_id}/{instance.id}/original.{instance.format}"
+    return f"{track_folder(instance)}/original.{instance.format}"
 
 
+# For the processed files, filename is chosen by our processing code, never by the
+# user (e.g. "preview.mp3"), so its extension matches what was actually written.
 def preview_path(instance, filename):
-    return f"tracks/{instance.owner_id}/{instance.id}/preview.mp3"
+    return f"{track_folder(instance)}/{filename}"
 
 
 def stream_path(instance, filename):
-    return f"tracks/{instance.owner_id}/{instance.id}/stream.mp3"
+    return f"{track_folder(instance)}/{filename}"
 
 
 class Track(models.Model):
