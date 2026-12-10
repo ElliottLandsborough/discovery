@@ -1,7 +1,7 @@
 # Music File Hosting API
 
 [![Tests](https://github.com/ElliottLandsborough/discovery/actions/workflows/tests.yml/badge.svg)](https://github.com/ElliottLandsborough/discovery/actions/workflows/tests.yml)
-
+[![codecov](https://codecov.io/gh/ElliottLandsborough/discovery/graph/badge.svg?token=XPSG2ZFLJR)](https://codecov.io/gh/ElliottLandsborough/discovery)
 
 A Django REST Framework API for musicians to upload tracks and get back links to them.
 
