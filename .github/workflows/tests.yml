@@ -1,4 +1,5 @@
-# Runs the linter and the test suite on every push and pull request.
+# Runs the linter and the test suite on every push and pull request, and
+# uploads test coverage to Codecov.
 # Uses the same make targets as local development, so CI and your machine
 # can't drift apart.
 name: Tests
@@ -36,5 +37,11 @@ jobs:
       - name: Lint
         run: make lint PYTHON=python
 
+      # Runs the tests under coverage.py and writes coverage.xml.
       - name: Test
-        run: make test PYTHON=python
+        run: make coverage PYTHON=python
+
+      - name: Upload coverage reports to Codecov
+        uses: codecov/codecov-action@v5
+        with:
+          token: ${{ secrets.CODECOV_TOKEN }}

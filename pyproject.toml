@@ -20,3 +20,9 @@ select = [
 # The Django template code uses single quotes; keep them rather than
 # rewriting every string.
 quote-style = "preserve"
+
+[tool.coverage.run]
+# Measure the project's own code, not Django or other installed packages.
+source = ["config", "tracks"]
+omit = ["*/migrations/*", "*/tracks/tests.py"]
+branch = true

@@ -7,3 +7,5 @@ media/
 NOTES.md
 .DS_Store
 .ruff_cache
+.coverage
+coverage.xml

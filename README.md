@@ -1,5 +1,8 @@
 # Music File Hosting API
 
+[![Tests](https://github.com/ElliottLandsborough/discovery/actions/workflows/tests.yml/badge.svg)](https://github.com/ElliottLandsborough/discovery/actions/workflows/tests.yml)
+
+
 A Django REST Framework API for musicians to upload tracks and get back links to them.
 
 ## How to run it
@@ -119,7 +122,7 @@ Set it back to Basic and the stream and original links stop working, including l
 - **List:** `GET /api/tracks/`. Returns only the authenticated user's tracks, newest first, 50 per page, with duration, format, status and links.
 - **Processing:** mutagen reads the duration, then ffmpeg converts each upload into a preview clip and a full-length stream, both 128 kbps MP3s.
 - **Tiers:** every user has a tier (Basic by default), changed in the admin. Basic gets a preview link; Premium and Enterprise also get stream and original links. Links work without logging in, and the owner's tier is checked on every play.
-- **Extras:** GitHub Actions runs `make lint` and `make test` on every push and pull request. Makefile targets include `make install`, `make test`, `make lint`, `make format`, `make upload` and `make clean`. There's also a development-only page at `/debug/tracks/`.
+- **Extras:** GitHub Actions runs `make lint` and `make coverage` on every push and pull request, and uploads coverage to Codecov. Makefile targets include `make install`, `make test`, `make coverage`, `make lint`, `make format`, `make upload` and `make clean`. There's also a development-only page at `/debug/tracks/`.
 - **Tests:** 47, run with `python manage.py test`.
 
 ### What still needs to be done
@@ -202,7 +205,7 @@ Other processing decisions:
 
 - `process_track()` takes a track ID rather than a model instance, so it can be handed to a background worker later without changing its interface.
 - Every upload gets both a preview and a stream, regardless of the uploader's tier. Tiers only control which links are returned, so upgrading works immediately for existing tracks without reprocessing.
-- ffmpeg is called directly rather than through pydub. It handles the file without loading the entire audio into Python memory, and avoids another dependency.
+- ffmpeg is called directly rather than through pydub, which the setup template suggested. pydub runs ffmpeg itself anyway, but loads the whole decoded track into Python memory, and on Python 3.13 needs two extra packages (pydub and `audioop-lts`).
 - Settings use `libmp3lame` at 128 kbps constant bitrate, with `-vn` to discard embedded video or cover art. `-ss` is placed before `-i` for fast preview seeking.
 - The original is copied out of storage into a temporary folder before ffmpeg runs, and the results are saved back through Django's storage API. Processing never relies on the storage backend having a local filesystem path.
 - MP3 uploads are re-encoded too. The test MP3 is 256 kbps, and the brief asks for 128 kbps output.
