@@ -1,0 +1,43 @@
+from rest_framework import serializers
+
+from .audio import detect_format
+from .constants import MAX_UPLOAD_BYTES
+from .models import Track
+
+
+class TrackUploadSerializer(serializers.ModelSerializer):
+    """Accepts a title and an audio file; returns the created track."""
+
+    file = serializers.FileField(write_only=True)
+
+    class Meta:
+        model = Track
+        fields = [
+            'id', 'title', 'file',
+            'original_filename', 'format', 'file_size_bytes', 'duration_seconds',
+            'status', 'created_at',
+        ]
+        # Everything except title and file is worked out by the server.
+        read_only_fields = [
+            'id', 'original_filename', 'format', 'file_size_bytes', 'duration_seconds',
+            'status', 'created_at',
+        ]
+
+    def validate_file(self, uploaded_file):
+        if uploaded_file.size > MAX_UPLOAD_BYTES:
+            limit_mb = MAX_UPLOAD_BYTES // (1024 * 1024)
+            raise serializers.ValidationError(f'File is too large; the limit is {limit_mb} MB.')
+        if detect_format(uploaded_file) is None:
+            raise serializers.ValidationError('File must be an MP3 or WAV audio file.')
+        return uploaded_file
+
+    def create(self, validated_data):
+        uploaded_file = validated_data.pop('file')
+        return Track.objects.create(
+            **validated_data,  # title, plus owner passed in by the view
+            original_file=uploaded_file,
+            # The user's filename is kept for display only; the stored path is generated.
+            original_filename=uploaded_file.name[:255],
+            format=detect_format(uploaded_file),
+            file_size_bytes=uploaded_file.size,
+        )

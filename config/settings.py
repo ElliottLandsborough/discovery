@@ -119,6 +119,15 @@ USE_TZ = True
 STATIC_URL = 'static/'
 
 
+# Uploaded files (tracks and their processed versions)
+# https://docs.djangoproject.com/en/6.1/topics/files/
+# Not served by a public URL: access goes through the API, which checks
+# ownership and tier first.
+
+MEDIA_ROOT = BASE_DIR / 'media'
+MEDIA_URL = 'media/'
+
+
 # Email
 # https://docs.djangoproject.com/en/6.1/topics/email/#topic-email-configuration
 

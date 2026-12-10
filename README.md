@@ -50,6 +50,7 @@ If you use pydub, you'll need ffmpeg installed (`brew install ffmpeg` or `apt in
 
 ### File uploads
  - I have jumped straight to file uploads - if i can define some tests for this and then write the upload endpoint, this will be quite a good user journey/endpoint to have multiple cases being validated.
+ - I wasted some time writing some id tags to the files, of course I have no code to parse them. I'm not sure if this is even a requirement, but it might be useful to store somewhere.
 
 ### How to run it
 
