@@ -113,9 +113,10 @@ def transcode_to_mp3(source_path, output_path, start_seconds=0, max_seconds=None
     Calls ffmpeg directly rather than through pydub: ffmpeg streams the file
     instead of loading it all into memory, and it saves two dependencies.
 
-    ffmpeg errors are not handled here: a valid upload is assumed to convert.
-    check=True turns a failure into a CalledProcessError, so it surfaces rather
-    than leaving a missing or half-written file. Known gaps to fix when they
+    ffmpeg errors are not recovered from here: a valid upload is assumed to
+    convert. A failure raises RuntimeError carrying ffmpeg's own error message,
+    so it surfaces (and is logged) rather than leaving a missing or half-written
+    file. Known gaps to fix when they
     come up: uploads with more channels or a higher sample rate than MP3
     supports (ffmpeg usually adapts these itself), very long files that make
     the upload request slow, and ffmpeg not being installed at all.
@@ -141,7 +142,14 @@ def transcode_to_mp3(source_path, output_path, start_seconds=0, max_seconds=None
         '-b:a', MP3_BITRATE,  # a fixed bitrate makes LAME encode CBR
         str(output_path),
     ]  # fmt: skip
-    subprocess.run(command, check=True, capture_output=True)
+    try:
+        subprocess.run(command, check=True, capture_output=True)
+    except subprocess.CalledProcessError as error:
+        # CalledProcessError's message is only the command and exit code: ffmpeg's
+        # reason is on stderr. Keep its end (where the error is) in the exception,
+        # so it reaches the 'Processing failed' log line.
+        reason = error.stderr.decode(errors='replace').strip()[-500:]
+        raise RuntimeError(f'ffmpeg failed ({error.returncode}): {reason}') from error
 
 
 def make_listening_files(track):

@@ -290,6 +290,26 @@ class TrackUploadTests(APITestCase):
         self.assertEqual(response.data['status'], 'failed')
         self.assertIn(str(track.id), logs.output[0])
 
+    def test_ffmpeg_failures_are_logged_with_ffmpegs_reason(self):
+        """When ffmpeg can't convert a file, the log says why, not just 'exit status 1'."""
+        self.client.force_authenticate(self.user)
+        # A WAV header, so it passes the upload check, followed by junk ffmpeg can't decode.
+        fake_wav = SimpleUploadedFile('broken.wav', b'RIFF\x00\x00\x00\x00WAVE' + b'junk' * 64)
+
+        with (
+            # mutagen would reject the file first; let processing reach ffmpeg.
+            patch('tracks.audio.read_duration', return_value=60.0),
+            self.assertLogs('tracks.audio', level='ERROR') as logs,
+        ):
+            response = self.client.post(
+                self.UPLOAD_URL, {'title': 'Broken', 'file': fake_wav}, format='multipart'
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(Track.objects.get().status, ProcessingStatus.FAILED)
+        # ffmpeg's own explanation, which CalledProcessError alone would leave out.
+        self.assertIn('Invalid data found when processing input', logs.output[0])
+
     def test_text_file_renamed_as_audio_is_rejected(self):
         """The file's contents decide its format, not its name."""
         self.client.force_authenticate(self.user)

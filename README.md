@@ -123,7 +123,7 @@ Set it back to Basic and the stream and original links stop working, including l
 - **Processing:** mutagen reads the duration, then ffmpeg converts each upload into a preview clip and a full-length stream, both 128 kbps MP3s.
 - **Tiers:** every user has a tier (Basic by default), changed in the admin. Basic gets a preview link; Premium and Enterprise also get stream and original links. Links work without logging in, and the owner's tier is checked on every play.
 - **Extras:** GitHub Actions runs `make lint` and `make coverage` on every push and pull request, and uploads coverage to Codecov. Makefile targets include `make install`, `make test`, `make coverage`, `make lint`, `make format`, `make upload` and `make clean`. There's also a development-only page at `/debug/tracks/`.
-- **Tests:** 47, run with `python manage.py test`.
+- **Tests:** 48, run with `python manage.py test`.
 
 ### What still needs to be done
 
@@ -191,7 +191,7 @@ The flow is:
 3. Convert the original into a full-length stream and a preview using ffmpeg.
 4. Mark the track `ready`, or `failed` if processing raises an exception.
 
-A processing failure doesn't discard the original upload or turn the entire upload into a failed HTTP request. The track remains in the list with `failed` status, and the error is logged with its track ID. There isn't a retry mechanism yet; calling `process_track(track_id)` again replaces the existing generated files.
+A processing failure doesn't discard the original upload or turn the entire upload into a failed HTTP request. The track remains in the list with `failed` status, and the error is logged with its track ID and, for ffmpeg failures, ffmpeg's own error message. There isn't a retry mechanism yet; calling `process_track(track_id)` again replaces the existing generated files.
 
 The brief asks for a 30-second preview. I've made it proportional instead, because 30 seconds of a 40-second track gives most of it away:
 
