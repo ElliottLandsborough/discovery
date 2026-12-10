@@ -6,3 +6,4 @@ media/
 .env
 NOTES.md
 .DS_Store
+.ruff_cache
