@@ -68,7 +68,7 @@ make upload FILE=assets/audio/davihugo-think-break-with-amen-break-amen-think-br
 It uploads the file as your admin user, through the real API, and prints the track's share links:
 
 ```
-Uploaded "davihugo-think-break-..." (mp3, 366,352 bytes), id 5eae259c-....
+Uploaded "davihugo-think-break-..." (mp3, 366,352 bytes), uuid 5eae259c-....
 Share links (Basic tier):
   preview   http://127.0.0.1:8000/listen/eyJ0cmFjayI6...:GvOcIVNh.../
 ```
@@ -138,7 +138,8 @@ _Gaps in the commit history coincide with local environment setup._
 - For example, on google docs, I define two types of share. An 'anyone with the url' share and then also an email address, and then I think a silent third is a google/gmail email address, who gets even more features and becomes a taggable collaborator instead of an anonymous viewer/editor. This example has three different user tiers behind the scenes.
 - Slug validation/generation is a whole can of worms I'm not sure I have time to implement today.
 - What I went with for now:
-  - Track IDs are random UUIDs, not 1, 2, 3, so nobody can count tracks or guess the next one.
+  - Tracks have a plain integer `id` (1, 2, 3...) as the primary key, and every relationship uses it. It's what developers see in the admin, the logs and the database, so when something goes wrong it's "track 42", not a 36-character string.
+  - Each track also has a random `uuid`, and that's the only identifier that leaves the server: API responses, share-link tokens and file paths. So nobody outside can count tracks or guess the next one. The integer id is never exposed, and a test checks that.
   - Slugs are optional and unique per owner, not across the whole site: two producers can both have an `intro`. A missing slug is stored as NULL rather than "" so one owner can have many slugless tracks (that's why there's a `noqa: DJ001` on it).
   - An `(owner, -created_at)` index, because every list is "my tracks, newest first".
 
@@ -153,7 +154,7 @@ _Gaps in the commit history coincide with local environment setup._
    - The format is worked out from the first bytes of the file (`RIFF....WAVE` for WAV, an ID3 tag or MPEG frame for MP3), never from the name or content type, which the client controls. A text file renamed to `.mp3` is rejected. It only reads 12 bytes though, so a file that starts right and is corrupt later gets through to processing.
    - 200 MB limit (a 10-minute WAV is about 100 MB).
    - The SHA-256 of the original is saved at upload, while we know the file is exactly what the user sent. Later, re-hashing the stored file shows if it's been corrupted or tampered with. SHA-256 over CRC because CRC can be faked on purpose, and hashing speed doesn't matter next to reading the file from disk.
-   - Every file for a track lives in one folder: `tracks/<owner id>/<track id>/original.*`, `preview.mp3`, `stream.mp3`. The names are chosen by the server; the user's filename is only kept for display.
+   - Every file for a track lives in one folder: `tracks/<owner id>/<track uuid>/original.*`, `preview.mp3`, `stream.mp3`. The names are chosen by the server; the user's filename is only kept for display.
    - Files are never served straight from the media folder. Every download goes through the app, which checks access first. On disk they're `0640` (folders `0750`), so other accounts on the server can't read them; Django's default would be readable by everyone.
    - The owner is always whoever is logged in, never a value from the request.
 
@@ -184,7 +185,7 @@ _Gaps in the commit history coincide with local environment setup._
  - A user can't reset their links. Once shared, a link works until their tier changes.
  - What I went with for now:
    - The token is signed with Django's `Signer`, without a timestamp, so the same file always gets the same link. (The first version used `signing.dumps()`, which adds the time, and the link changed on every page refresh.)
-   - The token is signed, not encrypted: anyone can read the track ID and file kind inside it, they just can't change them.
+   - The token is signed, not encrypted: anyone can read the track's UUID and file kind inside it, they just can't change them.
    - Every refusal is a 404 (bad token, tier doesn't allow it, track deleted), so a stranger can't tell what exists.
    - A preview link can't be edited into a stream link, because the file kind is inside the signature. Even a validly signed stream link for a Basic track is refused, because the tier is checked when it's played.
 
@@ -209,7 +210,7 @@ _Gaps in the commit history coincide with local environment setup._
  - **Shorter links.** The links are far too long. We could redirect to them from something shorter:
    - a text slug the user picks, or
    - one we generate, like `domain.com/username/<16 random characters>`.
-   - Ideally the short code is random and stored in the database, not worked out from the track's ID (e.g. the first 16 characters of a SHA-256 of it): the ID is readable inside today's tokens, so anyone could work out the short link from it.
+   - Ideally the short code is random and stored in the database, not worked out from the track's UUID (e.g. the first 16 characters of a SHA-256 of it): the UUID is readable inside today's tokens, so anyone could work out the short link from it.
    - The redirect should be a 302, not a 301: browsers cache 301s permanently, so a reset or revoked link would keep redirecting from people's caches.
  - **Background processing.** Move `process_track()` to a worker (Celery, or Django's tasks framework) so big uploads don't hold the request open, and add retries for `failed` tracks.
  - **Serving files properly.** Django doesn't support range requests, so Safari may not play the links. In production nginx (`X-Accel-Redirect`) or S3 would send the bytes after the app has checked access.
@@ -224,7 +225,7 @@ _Gaps in the commit history coincide with local environment setup._
 ## AI tools
 
 Claude with VSCode extension. I worked through it one step at a time, committing as I went, and pushed back where I disagreed. Things I changed or rejected:
- - Claude suggested a UUID as the track's ID. I kept it, but most producers I know wouldn't want a UUID in a URL, they'd want a public facing slug they can define, so I added an optional slug (unique per owner).
+ - Claude suggested a UUID as the track's primary key. I changed it: a plain integer id is the primary key and is used for every relationship, because it's cleaner for developers when everything goes wrong, and the UUID is its own field, only used where a track's identity leaves the server. Most producers I know wouldn't want a UUID in a URL either, they'd want a public facing slug they can define, so I added an optional slug (unique per owner).
  - Claude suggested keeping the audio processing as a stub that just copied the original file, because I was past the suggested time. I refused: the spec says 128 kbps MP3s, so I installed ffmpeg and had it convert them properly, with tests that check the bitrate and length.
  - The first preview was the first 30 seconds of the track. I changed it to be proportional (15%, starting 15% in), because 30 seconds is most of a short track. I first set the minimum to 1 second; after talking it through I went with 10 seconds and a cap of half the track.
  - Claude's first Makefile had a `make activate` target. It could only print the activate command, because make runs in its own shell and can't change mine, so I removed it.

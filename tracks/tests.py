@@ -22,7 +22,7 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.test import APITestCase
 
 from .audio import preview_window, process_track, transcode_to_mp3
-from .links import make_token
+from .links import make_token, read_token
 from .models import AudioFormat, ProcessingStatus, Profile, Tier, Track
 
 AUDIO_ASSETS = Path(settings.BASE_DIR) / 'assets' / 'audio'
@@ -183,7 +183,7 @@ class TrackUploadTests(APITestCase):
         self.upload(WAV_ASSET)
 
         track = Track.objects.get()
-        folder = f'tracks/{self.user.pk}/{track.id}'
+        folder = f'tracks/{self.user.pk}/{track.uuid}'
         # One folder per track, with fixed names chosen by the server.
         self.assertEqual(track.original_file.name, f'{folder}/original.wav')
         self.assertEqual(track.preview_file.name, f'{folder}/preview.mp3')
@@ -373,9 +373,9 @@ class TrackListTests(APITestCase):
         response = self.client.get(self.LIST_URL)
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        # Compare IDs, not titles: two users could give tracks the same title.
-        returned_ids = [track['id'] for track in response.data['results']]
-        self.assertEqual(returned_ids, [str(mine.id)])
+        # Compare UUIDs, not titles: two users could give tracks the same title.
+        returned_uuids = [track['uuid'] for track in response.data['results']]
+        self.assertEqual(returned_uuids, [str(mine.uuid)])
 
     def test_list_includes_duration_and_format(self):
         # The brief asks for both in the list.
@@ -426,6 +426,20 @@ class TrackListTests(APITestCase):
         track = response.data['results'][0]
         self.assertNotIn('original_file', track)
         self.assertNotIn('file', track)
+
+    def test_tracks_are_identified_by_uuid_never_by_integer_id(self):
+        # Internally tracks have an ordinary integer id (1, 2, 3...), which is what
+        # developers see in the admin, logs and database. Outside the server only
+        # the random UUID is used, so nobody can count tracks or guess the next one.
+        track = self.make_track(self.user, 'Mine')
+        self.client.force_authenticate(self.user)
+
+        response = self.client.get(self.LIST_URL)
+
+        listed = response.data['results'][0]
+        self.assertNotIn('id', listed)
+        self.assertEqual(listed['uuid'], str(track.uuid))
+        self.assertIsInstance(track.id, int)
 
     # PageNumberPagination reads PAGE_SIZE once, when Django starts, so changing the
     # setting in a test has no effect; patching the class attribute does.
@@ -567,6 +581,14 @@ class TrackLinkTests(APITestCase):
             an_hour_later = self.links_in_list()['preview']
 
         self.assertEqual(first, an_hour_later)
+
+    def test_link_tokens_carry_the_uuid_not_the_integer_id(self):
+        # Tokens are signed but readable, so an integer id inside one would tell
+        # anyone roughly how many tracks exist.
+        track = make_ready_track(self.user)
+        token = self.links_in_list()['preview'].rstrip('/').rsplit('/', 1)[1]
+
+        self.assertEqual(read_token(token), (str(track.uuid), 'preview'))
 
     def test_links_are_absolute_urls_a_musician_can_paste_anywhere(self):
         make_ready_track(self.user)

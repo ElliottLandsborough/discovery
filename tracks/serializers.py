@@ -21,7 +21,7 @@ class TrackSerializer(serializers.ModelSerializer):
     class Meta:
         model = Track
         fields = [
-            'id',
+            'uuid',
             'title',
             'file',
             'original_filename',
@@ -35,7 +35,7 @@ class TrackSerializer(serializers.ModelSerializer):
         ]
         # Everything except title and file is worked out by the server.
         read_only_fields = [
-            'id',
+            'uuid',
             'original_filename',
             'format',
             'file_size_bytes',

@@ -156,7 +156,7 @@ class Command(BaseCommand):
         self.stdout.write(
             self.style.SUCCESS(
                 f'Uploaded "{track["title"]}" ({track["format"]}, '
-                f'{track["file_size_bytes"]:,} bytes), id {track["id"]}.'
+                f'{track["file_size_bytes"]:,} bytes), uuid {track["uuid"]}.'
             )
         )
         if track['status'] != 'ready':

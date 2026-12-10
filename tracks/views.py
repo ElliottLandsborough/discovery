@@ -50,11 +50,11 @@ def listen(request, token):
     a real track they aren't allowed to hear.
     """
     try:
-        track_id, kind = read_token(token)
+        track_uuid, kind = read_token(token)
     except signing.BadSignature:
         raise Http404 from None
 
-    track = get_object_or_404(Track.objects.select_related('owner__profile'), pk=track_id)
+    track = get_object_or_404(Track.objects.select_related('owner__profile'), uuid=track_uuid)
     if not tier_allows(track.owner.profile.tier, kind):
         raise Http404
     stored = file_field(track, kind)

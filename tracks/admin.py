@@ -43,6 +43,7 @@ class TrackAdmin(admin.ModelAdmin):
     # Set by the system, not by hand.
     readonly_fields = [
         "id",
+        "uuid",
         "file_size_bytes",
         "checksum_sha256",
         "duration_seconds",

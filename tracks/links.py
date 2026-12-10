@@ -44,11 +44,13 @@ SIGNER = signing.Signer(salt=SIGNING_SALT)
 
 
 def make_token(track, kind):
-    return SIGNER.sign_object({'track': str(track.id), 'file': kind})
+    # The public UUID, not the integer id: tokens are readable, and an integer
+    # would tell anyone roughly how many tracks exist.
+    return SIGNER.sign_object({'track': str(track.uuid), 'file': kind})
 
 
 def read_token(token):
-    """Return (track_id, kind). Raises signing.BadSignature if the token was altered."""
+    """Return (track_uuid, kind). Raises signing.BadSignature if the token was altered."""
     data = SIGNER.unsign_object(token)
     return data['track'], data['file']
 

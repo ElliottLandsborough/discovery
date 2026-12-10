@@ -32,12 +32,14 @@ class ProcessingStatus(models.TextChoices):
 
 
 # Every file for a track lives in one folder, so deleting a track is one folder:
-#   tracks/<owner id>/<track id>/original.wav, preview.mp3, stream.mp3
-# The user's filename never touches the disk path. The track ID is a random UUID,
-# so paths can't be guessed, but that's a second layer only: files are never
-# served directly, and access is checked by the API.
+#   tracks/<owner id>/<track uuid>/original.wav, preview.mp3, stream.mp3
+# The user's filename never touches the disk path. The folder uses the track's
+# UUID, not its id: the original is saved before the row is inserted, so the
+# integer id doesn't exist yet. The UUID is random, so paths can't be guessed,
+# but that's a second layer only: files are never served directly, and access
+# is checked by the API.
 def track_folder(instance):
-    return f"tracks/{instance.owner_id}/{instance.id}"
+    return f"tracks/{instance.owner_id}/{instance.uuid}"
 
 
 # format must be set before saving.
@@ -56,10 +58,19 @@ def stream_path(instance, filename):
 
 
 class Track(models.Model):
+    # The primary key is Django's default: an auto-incrementing integer `id`.
+    # Every relationship and internal lookup uses it, so when something goes wrong
+    # developers can talk about "track 42" in logs, the admin and the database.
+    #
+    # The UUID is the track's public identifier: the only one that leaves the
+    # server (API responses, share-link tokens, file paths). It's random, so
+    # outsiders can't count tracks or guess the next one, which they could with
+    # 1, 2, 3. The integer id is never exposed.
+    #
     # Suggested by claude - we need some sort of unique url for a user to view a track.
     # Most producers I know wouldn't want a uuid, they'd want a public facing
     # slug they can define.
-    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     # Todo: What characters/words/languages are allowed in track slugs?
     # Unique per owner, not globally: see the constraint in Meta.
     # NULL rather than "" for "no slug" (hence noqa DJ001): the unique constraint
