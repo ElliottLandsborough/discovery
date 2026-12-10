@@ -75,34 +75,98 @@ _Gaps in the commit history coincide with local environment setup._
 
 ### How to run it
 
-Requires Python 3.12+.
+A full walkthrough on macOS, from a fresh clone to uploading a track and playing its links. Linux is the same apart from installing the tools (`apt install python3.13 python3.13-venv ffmpeg`); Windows is untested.
+
+**1. Install the tools** (needs [Homebrew](https://brew.sh)):
 
 ```bash
-python3 -m venv .venv
+brew install git python@3.13 ffmpeg
+```
+
+ffmpeg converts uploads into the 128 kbps MP3 preview and stream files. The app and the tests both need it.
+
+**2. Get the code:**
+
+```bash
+git clone git@github.com:ElliottLandsborough/discovery.git
+cd discovery
+```
+
+**3. Install the Python packages** into a virtual environment (`.venv`, inside the project):
+
+```bash
+make install
 source .venv/bin/activate
-brew install ffmpeg
 ```
 
-Or possibly:
+The second line makes `python` mean the project's Python for the rest of this terminal session. Your prompt shows `(.venv)` while it's active.
+
+**4. Create the database and an admin user:**
 
 ```bash
-apt install ffmpeg
-```
-
-And then finally:
-
-```bash
-pip install -r requirements.txt
 python manage.py migrate
 python manage.py createsuperuser
+```
+
+`createsuperuser` asks for a username, email (can be blank) and password. Every new user starts on the **Basic** tier.
+
+**5. Check everything works** (optional, about 10 seconds):
+
+```bash
+python manage.py test
+make lint
+```
+
+**6. Start the server**, and leave it running in this terminal:
+
+```bash
 python manage.py runserver
 ```
 
-*Bonus:* Upload a track of your choice to the api, and then view it. This is untested on windows and linux. See `upload_track.py` header comments for more options.
+**7. Upload a track.** In a **second** terminal window:
 
 ```bash
+cd discovery
 make upload
 ```
+
+A file picker opens: choose any MP3 or WAV (there are two in `assets/audio/`). To skip the picker:
+
+```bash
+make upload FILE=assets/audio/davihugo-think-break-with-amen-break-amen-think-break-457749.mp3
+```
+
+It uploads the file as your admin user, through the real API, and prints the track's share links:
+
+```
+Uploaded "davihugo-think-break-..." (mp3, 366,352 bytes), id 5eae259c-....
+Share links (Basic tier):
+  preview   http://127.0.0.1:8000/listen/eyJ0cmFjayI6...:1xblgk:lYhl.../
+```
+
+**8. Play the links.** They work for anyone, without logging in:
+
+- Paste one into **Chrome or Firefox** to play it. (Safari may not: it expects audio servers to support "range requests", which Django's development server doesn't.)
+- Or download and play it from the terminal with macOS's built-in player:
+  ```bash
+  curl -o preview.mp3 'http://127.0.0.1:8000/listen/<paste the token>/'
+  afplay preview.mp3
+  ```
+
+**9. See your track list, with links,** in the browser:
+
+1. Log in at http://127.0.0.1:8000/api-auth/login/ with the admin user.
+2. Go to http://127.0.0.1:8000/api/tracks/. Each track shows its duration, format, status and `links`.
+
+Or from the terminal: `curl -u <username>:<password> http://127.0.0.1:8000/api/tracks/`
+
+**10. Try the other tiers.** Basic only gets the preview. To get the stream and original links too:
+
+1. Open http://127.0.0.1:8000/admin/, then Users, then your user.
+2. Change **Tier** to Premium (or Enterprise) at the bottom, and save.
+3. Reload http://127.0.0.1:8000/api/tracks/: every track now has `preview`, `stream` and `original` links. No re-upload needed.
+
+Set it back to Basic and the stream and original links stop working, even ones already shared.
 
 ### Key decisions and trade-offs
 
