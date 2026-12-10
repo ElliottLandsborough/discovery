@@ -13,14 +13,25 @@ class TrackUploadSerializer(serializers.ModelSerializer):
     class Meta:
         model = Track
         fields = [
-            'id', 'title', 'file',
-            'original_filename', 'format', 'file_size_bytes', 'duration_seconds',
-            'status', 'created_at',
+            'id',
+            'title',
+            'file',
+            'original_filename',
+            'format',
+            'file_size_bytes',
+            'duration_seconds',
+            'status',
+            'created_at',
         ]
         # Everything except title and file is worked out by the server.
         read_only_fields = [
-            'id', 'original_filename', 'format', 'file_size_bytes', 'duration_seconds',
-            'status', 'created_at',
+            'id',
+            'original_filename',
+            'format',
+            'file_size_bytes',
+            'duration_seconds',
+            'status',
+            'created_at',
         ]
 
     def validate_file(self, uploaded_file):

@@ -52,7 +52,10 @@ class Track(models.Model):
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     # Todo: What characters/words/languages are allowed in track slugs?
     # Unique per owner, not globally: see the constraint in Meta.
-    slug = models.SlugField(max_length=64, blank=True, null=True)
+    # NULL rather than "" for "no slug" (hence noqa DJ001): the unique constraint
+    # treats NULLs as distinct, so an owner can have many tracks without a slug,
+    # whereas two "" slugs would collide.
+    slug = models.SlugField(max_length=64, blank=True, null=True)  # noqa: DJ001
     # One to-many relationship: a user can have many tracks, but a track has only one owner
     owner = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="tracks"
