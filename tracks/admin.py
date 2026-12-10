@@ -21,6 +21,14 @@ admin.site.unregister(User)
 class UserAdmin(BaseUserAdmin):
     inlines = [ProfileInline]
 
+    # The create_profile signal makes the Profile when the user is first saved,
+    # so the inline is hidden on the "Add user" page (otherwise it would try to
+    # create a second Profile). Set the tier on the next page, after saving.
+    def get_inlines(self, request, obj):
+        if obj is None:
+            return []
+        return super().get_inlines(request, obj)
+
 
 @admin.register(Track)
 class TrackAdmin(admin.ModelAdmin):
