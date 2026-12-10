@@ -1,5 +1,8 @@
+import uuid
+
 from django.conf import settings
 from django.db import models
+
 
 class Tier(models.TextChoices):
     BASIC = "basic", "Basic"
@@ -8,9 +11,6 @@ class Tier(models.TextChoices):
 
 
 class Profile(models.Model):
-    indexes = [
-        models.Index(fields=["tier"]),
-    ]
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="profile"
     )
@@ -18,3 +18,66 @@ class Profile(models.Model):
 
     def __str__(self):
         return f"{self.user} ({self.get_tier_display()})"
+
+
+class AudioFormat(models.TextChoices):
+    MP3 = "mp3", "MP3"
+    WAV = "wav", "WAV"
+
+
+class ProcessingStatus(models.TextChoices):
+    PENDING = "pending", "Pending"
+    READY = "ready", "Ready"
+    FAILED = "failed", "Failed"
+
+
+# Files are stored under paths built from the owner and track IDs; the user's
+# filename never touches the disk path. format must be set before saving.
+def upload_path(instance, filename):
+    return f"tracks/{instance.owner_id}/{instance.id}/original.{instance.format}"
+
+
+def preview_path(instance, filename):
+    return f"tracks/{instance.owner_id}/{instance.id}/preview.mp3"
+
+
+def stream_path(instance, filename):
+    return f"tracks/{instance.owner_id}/{instance.id}/stream.mp3"
+
+
+class Track(models.Model):
+    # Suggested by claude - we need some sort of unique url for a user to view a track.
+    # Most producers I know wouldn't want a uuid, they'd want a public facing
+    # slug they can define.
+    id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
+    # Todo: What characters/words/languages are allowed in track slugs?
+    slug = models.SlugField(max_length=64, unique=True, blank=True, null=True)
+    # One to-many relationship: a user can have many tracks, but a track has only one owner
+    owner = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="tracks"
+    )
+    title = models.CharField(max_length=255)
+
+    # What was uploaded
+    original_file = models.FileField(upload_to=upload_path)
+    original_filename = models.CharField(max_length=255)
+    format = models.CharField(max_length=3, choices=AudioFormat.choices)
+    file_size_bytes = models.PositiveBigIntegerField()
+    duration_seconds = models.FloatField(null=True, blank=True)
+
+    # What processing produces
+    preview_file = models.FileField(upload_to=preview_path, null=True, blank=True)
+    stream_file = models.FileField(upload_to=stream_path, null=True, blank=True)
+    status = models.CharField(
+        max_length=10, choices=ProcessingStatus.choices, default=ProcessingStatus.PENDING
+    )
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["owner", "-created_at"])]
+
+    def __str__(self):
+        return f"{self.title} ({self.owner})"

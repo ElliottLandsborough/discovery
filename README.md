@@ -38,11 +38,15 @@ If you use pydub, you'll need ffmpeg installed (`brew install ffmpeg` or `apt in
 
 ## Notes
 
-### Black Sabbath - No More Tiers
+### Black Sabbath - No More `Tiers`
  - Why would a user's account tier be in a Profile model, why not in, for example, their subscription model? Maybe their subscription has more than one row? Why not just a new column in the user model? I don't know the Django way, and I also don't know how these users will be allocated their tiers?
  - When a user joins do their default to 'basic tier' or 'no tier'? Do they join first, pay after, or pay and join at the same time? At what point does their card get denied/accepted?
+ - Do we want to cascade deletes? Is the 1-1 relationship actually mapped in your database engine? Discussion point - why not just define an int? Is this database huge?
 
- 
+### Famous song with `Tracks` in the title
+- Naively, my tracks can only have one owner. Can a track have multiple owners? Or maybe the owner is more like the 'uploader' and then you can have a separate table called... viewers? Which maps track_id to user_id as someone who is allowed to 'see' the track?
+- Slug validation/generation is a whole can of worms i'm not sure I have time to implement today.
+
 
 ### How to run it
 
