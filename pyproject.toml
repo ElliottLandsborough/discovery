@@ -26,3 +26,6 @@ quote-style = "preserve"
 source = ["config", "tracks"]
 omit = ["*/migrations/*", "*/tracks/tests.py"]
 branch = true
+# Paths in coverage.xml relative to the project (tracks/audio.py), not the
+# folder the tests ran in, so Codecov matches them when they run in Docker.
+relative_files = true
