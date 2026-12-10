@@ -1,12 +1,16 @@
 import shutil
 import tempfile
+from datetime import timedelta
 from pathlib import Path
+from unittest.mock import patch
 
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import override_settings
+from django.utils import timezone
 from rest_framework import status
+from rest_framework.pagination import PageNumberPagination
 from rest_framework.test import APITestCase
 
 from .models import AudioFormat, Track
@@ -148,3 +152,146 @@ class TrackUploadTests(APITestCase):
                 # can show it next to the right input.
                 self.assertIn('file', response.data)
                 self.assertEqual(Track.objects.count(), 0)
+
+
+class TrackListTests(APITestCase):
+    """GET /api/tracks/ lists the logged-in user's tracks, newest first, in pages."""
+
+    LIST_URL = '/api/tracks/'
+
+    def setUp(self):
+        # Two users, so every test can check that one never sees the other's tracks.
+        self.user = User.objects.create_user('musician', password='correct-password')
+        self.other_user = User.objects.create_user('someone-else', password='correct-password')
+
+    def make_track(self, owner, title, audio_format=AudioFormat.MP3, duration_seconds=None):
+        """Create a track straight in the database, skipping the upload endpoint.
+
+        Listing only reads database rows, so no real file is needed: original_file
+        just holds a path. This keeps these tests fast and independent of the
+        upload code.
+        """
+        return Track.objects.create(
+            owner=owner,
+            title=title,
+            original_file=f'tracks/{owner.pk}/{title}.{audio_format}',
+            original_filename=f'{title}.{audio_format}',
+            format=audio_format,
+            file_size_bytes=1000,
+            duration_seconds=duration_seconds,
+        )
+
+    def test_logged_out_user_cannot_list(self):
+        self.make_track(self.user, 'Private demo')
+
+        response = self.client.get(self.LIST_URL)
+
+        # Refused outright: no partial or empty list for anonymous users.
+        self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_user_with_no_tracks_gets_an_empty_list(self):
+        # Another user's track exists, but this user has none of their own.
+        self.make_track(self.other_user, 'Not mine')
+        self.client.force_authenticate(self.user)
+
+        response = self.client.get(self.LIST_URL)
+
+        # An empty list is a normal answer, not an error.
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data['count'], 0)
+        self.assertEqual(response.data['results'], [])
+
+    def test_user_only_sees_their_own_tracks(self):
+        # The most important list test: one user's tracks must never leak to another.
+        mine = self.make_track(self.user, 'Mine')
+        self.make_track(self.other_user, 'Theirs')
+        self.client.force_authenticate(self.user)
+
+        response = self.client.get(self.LIST_URL)
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        # Compare IDs, not titles: two users could give tracks the same title.
+        returned_ids = [track['id'] for track in response.data['results']]
+        self.assertEqual(returned_ids, [str(mine.id)])
+
+    def test_list_includes_duration_and_format(self):
+        # The brief asks for both in the list.
+        self.make_track(self.user, 'Loop', audio_format=AudioFormat.WAV, duration_seconds=7.5)
+        self.client.force_authenticate(self.user)
+
+        response = self.client.get(self.LIST_URL)
+
+        track = response.data['results'][0]
+        self.assertEqual(track['format'], 'wav')
+        self.assertEqual(track['duration_seconds'], 7.5)
+
+    def test_duration_is_null_until_processing_has_run(self):
+        # A track that hasn't been processed yet has no duration. The API says so
+        # with null rather than a made-up 0, and the status shows why.
+        self.make_track(self.user, 'Just uploaded', duration_seconds=None)
+        self.client.force_authenticate(self.user)
+
+        response = self.client.get(self.LIST_URL)
+
+        track = response.data['results'][0]
+        self.assertIsNone(track['duration_seconds'])
+        self.assertEqual(track['status'], 'pending')
+
+    def test_tracks_are_listed_newest_first(self):
+        older = self.make_track(self.user, 'Older')
+        newer = self.make_track(self.user, 'Newer')
+        # Set the times explicitly: two tracks created in the same instant would
+        # make the order depend on luck. update() skips auto_now_add.
+        now = timezone.now()
+        Track.objects.filter(pk=older.pk).update(created_at=now - timedelta(days=1))
+        Track.objects.filter(pk=newer.pk).update(created_at=now)
+        self.client.force_authenticate(self.user)
+
+        response = self.client.get(self.LIST_URL)
+
+        titles = [track['title'] for track in response.data['results']]
+        self.assertEqual(titles, ['Newer', 'Older'])
+
+    def test_stored_file_path_is_not_exposed(self):
+        # The list must not reveal where files live on disk or give a direct link
+        # to the original: access to files is decided by tier, not by the list.
+        self.make_track(self.user, 'Secret path')
+        self.client.force_authenticate(self.user)
+
+        response = self.client.get(self.LIST_URL)
+
+        track = response.data['results'][0]
+        self.assertNotIn('original_file', track)
+        self.assertNotIn('file', track)
+
+    # PageNumberPagination reads PAGE_SIZE once, when Django starts, so changing the
+    # setting in a test has no effect; patching the class attribute does.
+    @patch.object(PageNumberPagination, 'page_size', 2)
+    def test_long_lists_are_split_into_pages(self):
+        # A small page size for the test, so three tracks are enough to need a second page.
+        for number in range(3):
+            self.make_track(self.user, f'Track {number}')
+        self.client.force_authenticate(self.user)
+
+        first_page = self.client.get(self.LIST_URL)
+        second_page = self.client.get(first_page.data['next'])
+
+        # count is the total across all pages; each page holds at most PAGE_SIZE.
+        self.assertEqual(first_page.data['count'], 3)
+        self.assertEqual(len(first_page.data['results']), 2)
+        self.assertEqual(len(second_page.data['results']), 1)
+        self.assertIsNone(second_page.data['next'])
+
+    def test_number_of_queries_does_not_grow_with_the_number_of_tracks(self):
+        # Guards against the "N+1 queries" problem: a list that runs one extra
+        # query per track gets slower with every upload. However many tracks
+        # there are, listing should take the same small number of queries
+        # (here: one to count them for the page, one to fetch the page).
+        for number in range(10):
+            self.make_track(self.user, f'Track {number}')
+        self.client.force_authenticate(self.user)
+
+        with self.assertNumQueries(2):
+            response = self.client.get(self.LIST_URL)
+
+        self.assertEqual(len(response.data['results']), 10)

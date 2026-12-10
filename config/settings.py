@@ -149,6 +149,10 @@ REST_FRAMEWORK = {
     'DEFAULT_PERMISSION_CLASSES': [
         'rest_framework.permissions.IsAuthenticated',
     ],
+    # Lists come back in pages (?page=2) rather than all at once, so a large
+    # library doesn't mean one huge query and response.
+    'DEFAULT_PAGINATION_CLASS': 'rest_framework.pagination.PageNumberPagination',
+    'PAGE_SIZE': 50,
 }
 
 LOGIN_REDIRECT_URL = '/api/'

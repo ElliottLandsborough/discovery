@@ -5,8 +5,12 @@ from .constants import MAX_UPLOAD_BYTES
 from .models import Track
 
 
-class TrackUploadSerializer(serializers.ModelSerializer):
-    """Accepts a title and an audio file; returns the created track."""
+class TrackSerializer(serializers.ModelSerializer):
+    """A track as the API shows it.
+
+    Uploading accepts a title and an audio file; listing and the upload
+    response return the fields below, with the file itself left out.
+    """
 
     file = serializers.FileField(write_only=True)
 
