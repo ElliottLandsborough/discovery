@@ -58,6 +58,10 @@ _Gaps in the commit history coincide with local environment setup._
  - What if the file is huge? Do we show upload progress?
  - What if the internet is slow? Do we show upload progress?
 
+### Processing a track
+ - First track info item saved is the length
+ - Get an sha256 checksum of the original
+
 ### How to run it
 
 Requires Python 3.12+.

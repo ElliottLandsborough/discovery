@@ -41,4 +41,11 @@ class TrackAdmin(admin.ModelAdmin):
     # Fetch each track's owner in the same query instead of one query per row.
     list_select_related = ["owner"]
     # Set by the system, not by hand.
-    readonly_fields = ["id", "file_size_bytes", "duration_seconds", "created_at", "updated_at"]
+    readonly_fields = [
+        "id",
+        "file_size_bytes",
+        "checksum_sha256",
+        "duration_seconds",
+        "created_at",
+        "updated_at",
+    ]

@@ -1,3 +1,4 @@
+import hashlib
 import shutil
 import tempfile
 from datetime import timedelta
@@ -134,6 +135,25 @@ class TrackUploadTests(APITestCase):
         # The Funky Drummer clip is 2.35 s long.
         self.assertEqual(track.status, ProcessingStatus.READY)
         self.assertAlmostEqual(track.duration_seconds, 2.35, places=2)
+
+    def test_upload_records_sha256_of_original(self):
+        """The checksum is the SHA-256 of exactly the bytes the user sent."""
+        self.client.force_authenticate(self.user)
+        # Worked out independently of the app's own hashing code, straight from
+        # the file on disk, so a bug in sha256_of can't make the test agree with itself.
+        expected = hashlib.sha256(MP3_ASSET.read_bytes()).hexdigest()
+
+        response = self.upload(MP3_ASSET)
+
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        track = Track.objects.get()
+        self.assertEqual(track.checksum_sha256, expected)
+        # Clients get it too, so they can check a download arrived intact.
+        self.assertEqual(response.data['checksum_sha256'], expected)
+        # Re-hashing the stored copy gives the same answer: this is the check a
+        # future corruption scan would run on every file.
+        with track.original_file.open('rb') as stored:
+            self.assertEqual(hashlib.sha256(stored.read()).hexdigest(), expected)
 
     def test_upload_is_kept_when_processing_fails(self):
         """A file that passes the upload checks but can't be processed is still saved,

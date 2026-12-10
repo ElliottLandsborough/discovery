@@ -67,6 +67,11 @@ class Track(models.Model):
     original_filename = models.CharField(max_length=255)
     format = models.CharField(max_length=3, choices=AudioFormat.choices)
     file_size_bytes = models.PositiveBigIntegerField()
+    # SHA-256 of the original upload, as hex. Recorded at upload, while the file is
+    # known to be exactly what the user sent, so later corruption or tampering can
+    # be found by re-hashing the stored file and comparing. Blank for tracks
+    # uploaded before this field existed.
+    checksum_sha256 = models.CharField(max_length=64, blank=True, editable=False)
     duration_seconds = models.FloatField(null=True, blank=True)
 
     # What processing produces

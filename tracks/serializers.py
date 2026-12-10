@@ -1,6 +1,7 @@
 from rest_framework import serializers
 
 from .audio import detect_format
+from .checksums import sha256_of
 from .constants import MAX_UPLOAD_BYTES
 from .models import Track
 
@@ -23,6 +24,7 @@ class TrackSerializer(serializers.ModelSerializer):
             'original_filename',
             'format',
             'file_size_bytes',
+            'checksum_sha256',
             'duration_seconds',
             'status',
             'created_at',
@@ -33,6 +35,7 @@ class TrackSerializer(serializers.ModelSerializer):
             'original_filename',
             'format',
             'file_size_bytes',
+            'checksum_sha256',
             'duration_seconds',
             'status',
             'created_at',
@@ -55,4 +58,6 @@ class TrackSerializer(serializers.ModelSerializer):
             original_filename=uploaded_file.name[:255],
             format=detect_format(uploaded_file),
             file_size_bytes=uploaded_file.size,
+            # Hashed before saving, while the bytes are exactly what the user sent.
+            checksum_sha256=sha256_of(uploaded_file),
         )
