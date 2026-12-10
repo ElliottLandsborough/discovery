@@ -8,6 +8,9 @@ class Tier(models.TextChoices):
 
 
 class Profile(models.Model):
+    indexes = [
+        models.Index(fields=["tier"]),
+    ]
     user = models.OneToOneField(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="profile"
     )
