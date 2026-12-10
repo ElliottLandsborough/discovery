@@ -35,13 +35,21 @@ FILES_BY_TIER = {
 SIGNING_SALT = 'tracks.listen'
 
 
+# A plain Signer, not signing.dumps(): dumps() adds the current time to every
+# token, so the same file would get a different link on every page load. These
+# links don't expire, so they don't need a timestamp, and the same track and file
+# always give the same link. (Expiring links would use TimestampSigner, whose
+# timestamp is what lets it check max_age.)
+SIGNER = signing.Signer(salt=SIGNING_SALT)
+
+
 def make_token(track, kind):
-    return signing.dumps({'track': str(track.id), 'file': kind}, salt=SIGNING_SALT)
+    return SIGNER.sign_object({'track': str(track.id), 'file': kind})
 
 
 def read_token(token):
     """Return (track_id, kind). Raises signing.BadSignature if the token was altered."""
-    data = signing.loads(token, salt=SIGNING_SALT)
+    data = SIGNER.unsign_object(token)
     return data['track'], data['file']
 
 

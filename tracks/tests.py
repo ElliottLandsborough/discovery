@@ -3,6 +3,7 @@ import os
 import shutil
 import subprocess
 import tempfile
+import time
 from datetime import timedelta
 from pathlib import Path
 from unittest.mock import patch
@@ -555,6 +556,17 @@ class TrackLinkTests(APITestCase):
         for kind, body in expected.items():
             with self.subTest(link=kind):
                 self.assertEqual(self.fetch(links[kind]), (200, body))
+
+    def test_the_same_file_always_gets_the_same_link(self):
+        # A musician who looks at their tracks twice should see the same links,
+        # not a new one each time (confusing to share, and defeats caching).
+        make_ready_track(self.user)
+
+        first = self.links_in_list()['preview']
+        with patch('django.core.signing.time.time', return_value=time.time() + 3600):
+            an_hour_later = self.links_in_list()['preview']
+
+        self.assertEqual(first, an_hour_later)
 
     def test_links_are_absolute_urls_a_musician_can_paste_anywhere(self):
         make_ready_track(self.user)
