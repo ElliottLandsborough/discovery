@@ -1,6 +1,7 @@
 """Audio handling, kept separate from the API so it can later run in a worker."""
 
 import logging
+import math
 import subprocess
 import tempfile
 from pathlib import Path
@@ -8,7 +9,14 @@ from pathlib import Path
 import mutagen
 from django.core.files import File
 
-from .constants import MP3_BITRATE, PREVIEW_SECONDS
+from .constants import (
+    MP3_BITRATE,
+    PREVIEW_FRACTION,
+    PREVIEW_MAX_SECONDS,
+    PREVIEW_MAX_SHARE_OF_TRACK,
+    PREVIEW_MIN_SECONDS,
+    PREVIEW_START_FRACTION,
+)
 from .models import AudioFormat, ProcessingStatus, Track
 
 logger = logging.getLogger(__name__)
@@ -50,8 +58,57 @@ def read_duration(track):
     return info.info.length
 
 
-def transcode_to_mp3(source_path, output_path, max_seconds=None):
+def round_half_up(seconds):
+    """Round to the nearest whole second, with halves going up (4.5 -> 5).
+
+    Python's own round() sends halves to the nearest even number
+    (round(4.5) == 4, round(5.5) == 6), which is right for statistics but
+    surprising for durations.
+    """
+    return math.floor(seconds + 0.5)
+
+
+def preview_window(duration_seconds):
+    """Return (start, length) of the preview clip, both in whole seconds.
+
+    length: 15% of the track, rounded to a whole second, then kept between
+    10 and 30 seconds, but never more than half the track (rounded down, so
+    it really is no more than half). Tracks under 2 seconds still get 1 second.
+    start: 15% of the way into the track, rounded the same way, then moved
+    earlier if needed so the clip never runs past the end.
+
+    Examples:
+        4 min (240 s)      -> 15% is 36, cap 30         -> 0:36, 30 s
+        3 min 20 s (200 s) -> 15% is exactly 30         -> 0:30, 30 s
+        2 min (120 s)      -> 15% is 18                 -> 0:18, 18 s
+        45 s               -> 15% is 6.75, minimum 10   -> 0:07, 10 s
+        11.37 s            -> minimum 10, but half is 5.69, so 5 -> 0:02, 5 s
+        2.35 s             -> half is 1.18, so 1        -> 0:00, 1 s
+        0.5 s              -> 1 s from 0:00: ffmpeg stops at the end of the
+                              track, so the preview is the whole half-second
+
+    Whole seconds keep clips predictable and easy to describe ("0:07 to 0:17").
+    """
+    length = round_half_up(duration_seconds * PREVIEW_FRACTION)
+    length = max(PREVIEW_MIN_SECONDS, min(length, PREVIEW_MAX_SECONDS))
+    # Floor, not round: rounding 5.69 up to 6 would be more than half the track.
+    # max(1, ...) so tracks under 2 seconds still get a 1-second preview.
+    largest_share = max(1, math.floor(duration_seconds * PREVIEW_MAX_SHARE_OF_TRACK))
+    length = min(length, largest_share)
+
+    start = round_half_up(duration_seconds * PREVIEW_START_FRACTION)
+    # Pull the start back so start + length fits inside the track. Rounding both
+    # up can otherwise push the clip a fraction of a second past the end.
+    latest_start = math.floor(duration_seconds - length)
+    start = max(0, min(start, latest_start))
+    return start, length
+
+
+def transcode_to_mp3(source_path, output_path, start_seconds=0, max_seconds=None):
     """Encode any audio ffmpeg can read as a constant 128 kbps MP3.
+
+    start_seconds skips that much of the beginning; max_seconds stops after that
+    much audio. Leave both out for the whole track.
 
     Calls ffmpeg directly rather than through pydub: ffmpeg streams the file
     instead of loading it all into memory, and it saves two dependencies.
@@ -68,6 +125,12 @@ def transcode_to_mp3(source_path, output_path, max_seconds=None):
         '-nostdin',  # never wait for keyboard input
         '-y',  # overwrite the (empty) output file
         '-loglevel', 'error',
+    ]  # fmt: skip
+    if start_seconds:
+        # Before -i, so ffmpeg seeks in the input instead of decoding and
+        # discarding everything up to the start. Exact when re-encoding.
+        command += ['-ss', str(start_seconds)]
+    command += [
         '-i', str(source_path),
         '-vn',  # drop embedded cover art, which MP3 uploads often carry
     ]  # fmt: skip
@@ -82,7 +145,12 @@ def transcode_to_mp3(source_path, output_path, max_seconds=None):
 
 
 def make_listening_files(track):
-    """Create the 30-second preview and the full-length stream, both 128 kbps MP3s."""
+    """Create the preview clip and the full-length stream, both 128 kbps MP3s.
+
+    Needs track.duration_seconds to be set first, to place the preview.
+    """
+    preview_start, preview_length = preview_window(track.duration_seconds)
+
     with tempfile.TemporaryDirectory() as workdir:
         workdir = Path(workdir)
         # ffmpeg needs a real file path. Copying out of storage first keeps this
@@ -93,12 +161,12 @@ def make_listening_files(track):
                 copy.write(chunk)
 
         outputs = [
-            (track.preview_file, 'preview.mp3', PREVIEW_SECONDS),
-            (track.stream_file, 'stream.mp3', None),
+            (track.preview_file, 'preview.mp3', preview_start, preview_length),
+            (track.stream_file, 'stream.mp3', 0, None),
         ]
-        for field, name, max_seconds in outputs:
+        for field, name, start_seconds, max_seconds in outputs:
             encoded = workdir / name
-            transcode_to_mp3(source, encoded, max_seconds=max_seconds)
+            transcode_to_mp3(source, encoded, start_seconds, max_seconds)
             if field:
                 # Reprocessing: remove the old file first, or storage would keep it and
                 # save the new one under a different, randomly suffixed name.

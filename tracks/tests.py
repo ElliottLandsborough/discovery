@@ -12,13 +12,13 @@ import mutagen.mp3
 from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.test import override_settings
+from django.test import SimpleTestCase, override_settings
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.pagination import PageNumberPagination
 from rest_framework.test import APITestCase
 
-from .audio import process_track
+from .audio import preview_window, process_track, transcode_to_mp3
 from .models import AudioFormat, ProcessingStatus, Track
 
 AUDIO_ASSETS = Path(settings.BASE_DIR) / 'assets' / 'audio'
@@ -185,8 +185,8 @@ class TrackUploadTests(APITestCase):
         self.assertEqual(track.preview_file.name, f'{folder}/preview.mp3')
         self.assertEqual(track.stream_file.name, f'{folder}/stream.mp3')
         # The WAV was transcoded, not copied: both are 128 kbps MP3s. The clip is
-        # only 2.35 s, shorter than a preview, so the preview is all of it.
-        self.assert_is_128k_mp3(track.preview_file, expected_seconds=2.35)
+        # 2.35 s, so the preview can be at most half of it: 1 s.
+        self.assert_is_128k_mp3(track.preview_file, expected_seconds=1)
         self.assert_is_128k_mp3(track.stream_file, expected_seconds=2.35)
 
     def test_mp3_uploads_are_re_encoded_at_128k(self):
@@ -196,26 +196,36 @@ class TrackUploadTests(APITestCase):
         self.upload(MP3_ASSET)
 
         track = Track.objects.get()
-        self.assert_is_128k_mp3(track.preview_file, expected_seconds=11.37)
+        # 11.37 s: the 10 s minimum would be most of the track, so the preview is
+        # capped at half of it, rounded down: 5 s.
+        self.assert_is_128k_mp3(track.preview_file, expected_seconds=5)
         self.assert_is_128k_mp3(track.stream_file, expected_seconds=11.37)
 
-    def test_preview_is_cut_to_30_seconds_and_stream_is_full_length(self):
-        # Both test assets are under 30 s, so generate a 45 s tone with ffmpeg.
+    def test_song_length_track_gets_a_30_second_preview_from_15_percent_in(self):
+        # Both test assets are short, so generate a 4-minute tone with ffmpeg:
+        # a typical song length, long enough to hit the 30-second cap.
         with tempfile.TemporaryDirectory() as workdir:
-            long_wav = Path(workdir) / 'long.wav'
+            song = Path(workdir) / 'song.wav'
             subprocess.run(
                 ['ffmpeg', '-nostdin', '-loglevel', 'error',
-                 '-f', 'lavfi', '-i', 'sine=frequency=440:duration=45', str(long_wav)],
+                 '-f', 'lavfi', '-i', 'sine=frequency=440:duration=240', str(song)],
                 check=True,
             )  # fmt: skip
             self.client.force_authenticate(self.user)
 
-            self.upload(long_wav)
+            # wraps= lets the real ffmpeg run while recording what it was asked to do.
+            with patch('tracks.audio.transcode_to_mp3', wraps=transcode_to_mp3) as transcode:
+                self.upload(song)
 
         track = Track.objects.get()
-        self.assertAlmostEqual(track.duration_seconds, 45, delta=0.1)
+        self.assertAlmostEqual(track.duration_seconds, 240, delta=0.1)
+        # 15% of 240 s is 36 s: the preview starts at 0:36 and is capped at 30 s.
+        preview_call, stream_call = transcode.call_args_list
+        self.assertEqual(preview_call.args[2:], (36, 30))
+        # The stream is the whole track, from the start.
+        self.assertEqual(stream_call.args[2:], (0, None))
         self.assert_is_128k_mp3(track.preview_file, expected_seconds=30)
-        self.assert_is_128k_mp3(track.stream_file, expected_seconds=45)
+        self.assert_is_128k_mp3(track.stream_file, expected_seconds=240)
 
     def test_stored_files_are_not_readable_by_other_users_on_the_server(self):
         self.client.force_authenticate(self.user)
@@ -444,3 +454,71 @@ class TrackListTests(APITestCase):
             response = self.client.get(self.LIST_URL)
 
         self.assertEqual(len(response.data['results']), 10)
+
+
+class PreviewWindowTests(SimpleTestCase):
+    """Where the preview starts and how long it lasts, for tracks of any length.
+
+    preview_window() is plain arithmetic, so these run without the database,
+    files or ffmpeg. SimpleTestCase is Django's test class for that.
+    """
+
+    def test_preview_start_and_length(self):
+        # (track length in seconds, expected (start, length) in whole seconds)
+        cases = [
+            # Under 2 s: half the track rounds down to 0, so the 1 s floor applies,
+            # from the start. ffmpeg stops at the end of the audio, so a 0.5 s
+            # track's preview is the whole track.
+            (0.5, (0, 1)),
+            (2.35, (0, 1)),
+            # Short clips: the 10 s minimum would give most of the track away, so
+            # the preview is capped at half. 10 s -> 5 s; starting 15% in is
+            # exactly 1.5 s, and halves round up, to 2.
+            (10, (2, 5)),
+            # 11.37 s: half is 5.69, rounded *down* to 5 so it really is no more
+            # than half. Starts 15% in: 1.7 s, rounds to 2.
+            (11.37, (2, 5)),
+            # Just under 20 s, half is still under 10 s...
+            (19.9, (3, 9)),
+            # ...and from 20 s the full 10 s minimum fits.
+            (20, (3, 10)),
+            # Starting 15% into 30 s is 4.5 s: halves round up, to 5. Python's own
+            # round() would give 4 (it rounds halves to the nearest even number).
+            (30, (5, 10)),
+            # 15% of 45 s is 6.75 s, below the 10 s minimum.
+            (45, (7, 10)),
+            # 2 minutes: 15% is 18 s, between the minimum and the maximum, so used as is.
+            (120, (18, 18)),
+            # 3 min 20 s is the length where 15% is exactly 30 s.
+            (200, (30, 30)),
+            # An average 4-minute song: 15% would be 36 s, capped at 30.
+            # It still starts 15% in, at 0:36.
+            (240, (36, 30)),
+            # A 10-minute track: still 30 s, from 1:30.
+            (600, (90, 30)),
+        ]
+        for duration, expected in cases:
+            with self.subTest(duration=duration):
+                self.assertEqual(preview_window(duration), expected)
+
+    def test_preview_rules_hold_for_every_track_length(self):
+        # Every length from 0.1 s to 10 min, in tenths of a second, against the
+        # rules themselves rather than worked examples.
+        for tenths in range(1, 6001):
+            duration = tenths / 10
+            start, length = preview_window(duration)
+            with self.subTest(duration=duration):
+                # Always at least 1 s, and never more than 30 s.
+                self.assertGreaterEqual(length, 1)
+                self.assertLessEqual(length, 30)
+                # From 20 s up, there's room for the full 10 s minimum.
+                if duration >= 20:
+                    self.assertGreaterEqual(length, 10)
+                # From 2 s up, never more than half the track. (Below 2 s, the
+                # 1 s floor wins.)
+                if duration >= 2:
+                    self.assertLessEqual(length, duration / 2)
+                # The clip starts within the track and ends before it does.
+                self.assertGreaterEqual(start, 0)
+                if duration >= 1:
+                    self.assertLessEqual(start + length, duration)

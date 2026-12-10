@@ -66,6 +66,12 @@ _Gaps in the commit history coincide with local environment setup._
  - Processing has one catch-all: if anything in it fails (reading the length, or ffmpeg converting the file), the upload is still kept, the track is marked `failed`, and the error is logged with the track's ID. One bad file shouldn't 500 the upload or break the track list.
  - There's no specific handling for ffmpeg errors yet. A valid upload is assumed to convert. Cases I expect we'd need to fix later: unusual channel counts or sample rates, very long files making the upload request slow, and ffmpeg not being installed on a server.
  - A `failed` track currently has no retry. Fixing a bug means calling `process_track(track_id)` again, which replaces the old files rather than piling up copies.
+ - The brief asks for a 30-second preview. I've made it proportional instead, because 30 seconds of a 40-second track gives most of it away:
+   - Length: 15% of the track (30 s is about 15% of an average 3 to 3.5 minute song), at least 10 s and at most 30 s, but never more than half the track.
+   - Start: 15% of the way in, not 0:00, to skip intros, count-ins and silence.
+   - Rounded to whole seconds, halves up (Python's `round()` rounds 4.5 to 4).
+   - So any track of 3 min 20 s or longer gets exactly the 30 seconds the brief asks for. A 1-minute track gets 10 s, an 11-second sample gets 5 s.
+   - The numbers are constants in `tracks/constants.py`, and `preview_window()` in `tracks/audio.py` is plain arithmetic, so it's tested for every length from 0.1 s to 10 minutes.
 
 ### How to run it
 
