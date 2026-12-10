@@ -63,6 +63,9 @@ _Gaps in the commit history coincide with local environment setup._
  - Get an sha256 checksum of the original
  - We convert and cut files where needed
  - My demo files aren't 30 seconds long even when combined...
+ - Processing has one catch-all: if anything in it fails (reading the length, or ffmpeg converting the file), the upload is still kept, the track is marked `failed`, and the error is logged with the track's ID. One bad file shouldn't 500 the upload or break the track list.
+ - There's no specific handling for ffmpeg errors yet. A valid upload is assumed to convert. Cases I expect we'd need to fix later: unusual channel counts or sample rates, very long files making the upload request slow, and ffmpeg not being installed on a server.
+ - A `failed` track currently has no retry. Fixing a bug means calling `process_track(track_id)` again, which replaces the old files rather than piling up copies.
 
 ### How to run it
 
@@ -72,6 +75,17 @@ Requires Python 3.12+.
 python3 -m venv .venv
 source .venv/bin/activate
 brew install ffmpeg
+```
+
+Or possibly:
+
+```bash
+apt install ffmpeg
+```
+
+And then finally:
+
+```bash
 pip install -r requirements.txt
 python manage.py migrate
 python manage.py createsuperuser
