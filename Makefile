@@ -2,7 +2,6 @@
 #
 # Usage:
 #   make install   -> create the virtual environment (if missing) and install requirements.txt
-#   make activate  -> print the command that activates the virtual environment
 #
 # Why a virtual environment?
 #   A venv is a project-local copy of Python with its own site-packages folder.
@@ -21,7 +20,7 @@ VENV := .venv
 # needing the venv to be activated first.
 PIP := $(VENV)/bin/pip
 
-.PHONY: install activate
+.PHONY: install
 
 # Creates the venv the first time it is needed. Make only runs this rule when
 # $(VENV)/bin/activate does not exist yet, so repeat runs skip it.
@@ -33,10 +32,3 @@ $(VENV)/bin/activate:
 install: $(VENV)/bin/activate
 	$(PIP) install --upgrade pip
 	$(PIP) install -r requirements.txt
-
-# activate: Make runs every command in a child shell, so it cannot activate the
-# venv in the terminal you typed "make" in. This target prints the command
-# instead; run it yourself, or use: eval "$$(make -s activate)"
-# Leave the venv later with: deactivate
-activate: $(VENV)/bin/activate
-	@echo "source $(VENV)/bin/activate"
