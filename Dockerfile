@@ -37,7 +37,11 @@ COPY requirements.txt requirements-dev.txt /tmp/
 RUN pip install -r /tmp/requirements-dev.txt
 
 # Run as an ordinary user, not root, as the app would in production.
-RUN useradd --create-home tester
+# /app is created owned by tester: WORKDIR would create it owned by root, and
+# COPY --chown only changes the copied files, not the folder. tester has to be
+# able to create files there: Ruff's cache, .coverage and coverage.xml.
+RUN useradd --create-home tester \
+    && install --directory --owner=tester --group=tester /app
 WORKDIR /app
 COPY --chown=tester:tester . .
 # The Makefile reinstalls the dev tools when requirements-dev.txt is newer than
