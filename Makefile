@@ -4,6 +4,8 @@
 #   make install   -> create the virtual environment (if missing) and install requirements.txt
 #   make lint      -> check code style and common mistakes with Ruff; changes nothing
 #   make format    -> fix what Ruff can fix automatically and reformat the code
+#   make upload    -> pick an audio file in a dialog and upload it as the admin user
+#                     (or skip the dialog: make upload FILE=path/to/song.mp3)
 #
 # Why a virtual environment?
 #   A venv is a project-local copy of Python with its own site-packages folder.
@@ -25,7 +27,10 @@ PIP := $(VENV)/bin/pip
 # Ruff, the linter and formatter. Its rules are configured in pyproject.toml.
 RUFF := $(VENV)/bin/ruff
 
-.PHONY: install lint format
+# The venv's own Python, so commands run with the project's packages.
+PY := $(VENV)/bin/python
+
+.PHONY: install lint format upload
 
 # Creates the venv the first time it is needed. Make only runs this rule when
 # $(VENV)/bin/activate does not exist yet, so repeat runs skip it.
@@ -57,3 +62,11 @@ lint: $(RUFF)
 format: $(RUFF)
 	$(RUFF) check --fix .
 	$(RUFF) format .
+
+# upload: a quick manual demo of the upload endpoint. Opens the operating
+# system's file picker (macOS, Windows, or zenity/kdialog on Linux; falls back
+# to tkinter, then to typing a path), uploads the file as the first superuser
+# through the real API, and prints the link to the track list.
+# The logic lives in tracks/management/commands/upload_track.py.
+upload: $(VENV)/bin/activate
+	$(PY) manage.py upload_track $(FILE)

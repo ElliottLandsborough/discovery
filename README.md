@@ -71,6 +71,12 @@ python manage.py createsuperuser
 python manage.py runserver
 ```
 
+*Bonus:* Upload a track of your choice to the api, and then view it. This is untested on windows and linux. See `upload_track.py` header comments for more options.
+
+```bash
+make upload
+```
+
 ### Key decisions and trade-offs
 
 `Please see the notes section`
