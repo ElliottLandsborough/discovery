@@ -1,0 +1,48 @@
+# Music File Hosting API
+
+A Django REST Framework API for musicians to upload tracks and get back links to them.
+
+## Features
+
+- Upload a track (MP3 or WAV) over HTTP.
+- List your tracks, with duration and format.
+- Three account tiers:
+  - **Basic:** a link to a 30-second preview clip (MP3, 128 kbps).
+  - **Premium:** the preview, a full-length MP3 (128 kbps) for streaming, and a link to the original upload.
+  - **Enterprise:** everything in Premium, plus links to a track that expire after a chosen number of seconds (300 to 30000).
+
+There's no frontend: use the DRF browsable API, curl or HTTPie. Registration and login aren't part of the API; users are created in the Django admin.
+
+## Getting started
+
+Requires Python 3.12+.
+
+```bash
+python3 -m venv .venv
+source .venv/bin/activate
+pip install -r requirements.txt
+python manage.py migrate
+python manage.py createsuperuser
+python manage.py runserver
+```
+
+Log in at http://127.0.0.1:8000/api-auth/login/ and you'll land on the API root at http://127.0.0.1:8000/api/. The admin is at http://127.0.0.1:8000/admin/.
+
+Run the tests with:
+
+```bash
+python manage.py test
+```
+
+If you use pydub, you'll need ffmpeg installed (`brew install ffmpeg` or `apt install ffmpeg`). On Python 3.13+ you'll also need `pip install audioop-lts`, because pydub depends on the `audioop` module, which was removed from the standard library.
+
+## Notes
+
+### How to run it
+
+### Key decisions and trade-offs
+
+### What you'd do next with more time
+
+### AI tools
+
