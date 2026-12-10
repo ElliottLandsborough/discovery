@@ -48,6 +48,9 @@ If you use pydub, you'll need ffmpeg installed (`brew install ffmpeg` or `apt in
 - Slug validation/generation is a whole can of worms i'm not sure I have time to implement today.
 
 
+### File uploads
+ - I have jumped straight to file uploads - if i can define some tests for this and then write the upload endpoint, this will be quite a good user journey/endpoint to have multiple cases being validated.
+
 ### How to run it
 
 ### Key decisions and trade-offs
