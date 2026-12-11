@@ -16,7 +16,7 @@ class Profile(models.Model):
     )
     tier = models.CharField(max_length=20, choices=Tier.choices, default=Tier.BASIC)
 
-    def __str__(self):
+    def __str__(self) -> str:
         return f"{self.user} ({self.get_tier_display()})"
 
 
@@ -38,22 +38,22 @@ class ProcessingStatus(models.TextChoices):
 # integer id doesn't exist yet. The UUID is random, so paths can't be guessed,
 # but that's a second layer only: files are never served directly, and access
 # is checked by the API.
-def track_folder(instance):
+def track_folder(instance: "Track") -> str:
     return f"tracks/{instance.owner_id}/{instance.uuid}"
 
 
 # format must be set before saving.
-def upload_path(instance, filename):
+def upload_path(instance: "Track", filename: str) -> str:
     return f"{track_folder(instance)}/original.{instance.format}"
 
 
 # For the processed files, filename is chosen by our processing code, never by the
 # user (e.g. "preview.mp3"), so its extension matches what was actually written.
-def preview_path(instance, filename):
+def preview_path(instance: "Track", filename: str) -> str:
     return f"{track_folder(instance)}/{filename}"
 
 
-def stream_path(instance, filename):
+def stream_path(instance: "Track", filename: str) -> str:
     return f"{track_folder(instance)}/{filename}"
 
 
@@ -113,5 +113,5 @@ class Track(models.Model):
             models.UniqueConstraint(fields=["owner", "slug"], name="unique_slug_per_owner"),
         ]
 
-    def __str__(self):
+    def __str__(self) -> str:
         return f"{self.title} ({self.owner})"

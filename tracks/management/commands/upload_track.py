@@ -15,10 +15,11 @@ import platform
 import shutil
 import subprocess
 from pathlib import Path
+from typing import Any, TypedDict
 
 from django.conf import settings
-from django.contrib.auth import get_user_model
-from django.core.management.base import BaseCommand, CommandError
+from django.contrib.auth.models import User
+from django.core.management.base import BaseCommand, CommandError, CommandParser
 from rest_framework.test import APIClient
 
 UPLOAD_URL = '/api/tracks/'
@@ -26,7 +27,18 @@ LIST_URL = 'http://127.0.0.1:8000/api/tracks/'
 PROMPT = 'Choose a track to upload (MP3 or WAV)'
 
 
-def pick_with_native_dialog():
+class UploadedTrack(TypedDict):
+    """The fields of the API's response to an upload that this command prints."""
+
+    uuid: str
+    title: str
+    format: str
+    file_size_bytes: int
+    status: str
+    links: dict[str, str]
+
+
+def pick_with_native_dialog() -> str | None:
     """Use the operating system's own file picker, without extra Python packages.
 
     Returns the chosen path, '' if the user cancelled, or None if no native
@@ -72,7 +84,7 @@ def pick_with_native_dialog():
     return result.stdout.strip() if result.returncode == 0 else ''
 
 
-def pick_with_tkinter():
+def pick_with_tkinter() -> str | None:
     """Python's built-in GUI toolkit; not installed with every Python (e.g. Homebrew's)."""
     try:
         import tkinter
@@ -92,7 +104,7 @@ def pick_with_tkinter():
     return path or ''
 
 
-def pick_file():
+def pick_file() -> str:
     for picker in (pick_with_native_dialog, pick_with_tkinter):
         path = picker()
         if path is not None:
@@ -104,27 +116,32 @@ def pick_file():
 class Command(BaseCommand):
     help = 'Upload a track as a local admin user, picking the file in a dialog.'
 
-    def add_arguments(self, parser):
+    def add_arguments(self, parser: CommandParser) -> None:
         parser.add_argument('path', nargs='?', help='File to upload; opens a picker if left out.')
         parser.add_argument(
             '--user', help='Username to upload as; defaults to the first superuser.'
         )
         parser.add_argument('--title', help="Track title; defaults to the file's name.")
 
-    def handle(self, *args, **options):
+    def handle(self, *args: Any, **options: Any) -> None:
         if not settings.DEBUG:
             raise CommandError('upload_track is a development tool and only runs with DEBUG on.')
 
-        user = self.get_user(options['user'])
+        # The values add_arguments() defined; each is None when not given.
+        username: str | None = options['user']
+        path_option: str | None = options['path']
+        title_option: str | None = options['title']
 
-        path = options['path'] or pick_file()
-        if not path:
+        user = self.get_user(username)
+
+        chosen = path_option or pick_file()
+        if not chosen:
             raise CommandError('No file chosen.')
-        path = Path(path).expanduser()
+        path = Path(chosen).expanduser()
         if not path.is_file():
             raise CommandError(f'Not a file: {path}')
 
-        title = options['title'] or path.stem
+        title = title_option or path.stem
         self.stdout.write(f'Uploading {path.name} as {user.username}...')
 
         client = APIClient()
@@ -143,7 +160,7 @@ class Command(BaseCommand):
         if response.status_code != 201:
             # API errors carry .data; anything Django rejects earlier (a bad host,
             # say) is a plain response with only content.
-            detail = getattr(response, 'data', None) or response.content[:300]
+            detail: object = getattr(response, 'data', None) or response.content[:300]
             if isinstance(detail, dict):  # {'file': ['File must be...']} -> file: File must be...
                 detail = '; '.join(
                     f'{field}: {" ".join(str(m) for m in messages)}'
@@ -153,7 +170,7 @@ class Command(BaseCommand):
                 )
             raise CommandError(f'Upload refused ({response.status_code}): {detail}')
 
-        track = response.data
+        track: UploadedTrack = response.data
         self.stdout.write(
             self.style.SUCCESS(
                 f'Uploaded "{track["title"]}" ({track["format"]}, '
@@ -172,8 +189,7 @@ class Command(BaseCommand):
             f"logged in as {user.username}, the share links don't)"
         )
 
-    def get_user(self, username):
-        User = get_user_model()
+    def get_user(self, username: str | None) -> User:
         if username:
             try:
                 return User.objects.get(username=username)
