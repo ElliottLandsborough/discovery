@@ -3,8 +3,8 @@
 
 [project]
 name = "discovery"
-# Released as a matching git tag (v0.1.0) and GitHub release.
-version = "0.1.0"
+# Released as a matching git tag (v0.1.1) and GitHub release.
+version = "0.1.1"
 description = "A Django REST Framework API for musicians to upload tracks and get back links to them."
 # Ruff also reads its target Python version from here.
 requires-python = ">=3.13"
