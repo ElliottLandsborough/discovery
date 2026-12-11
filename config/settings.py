@@ -162,3 +162,37 @@ REST_FRAMEWORK = {
 }
 
 LOGIN_REDIRECT_URL = '/api/'
+
+
+# Logging
+# https://docs.djangoproject.com/en/6.1/topics/logging/
+# The app's own messages (the 'tracks' loggers, such as a track failing to
+# process) go to the console with a timestamp, level and logger name. On a
+# server, whatever runs the app collects the console output.
+# Django's own logging (requests, runserver) is left as Django configures it.
+
+LOGGING = {
+    'version': 1,
+    # Keep Django's default loggers working alongside this one.
+    'disable_existing_loggers': False,
+    'formatters': {
+        'standard': {
+            'format': '{asctime} {levelname} {name}: {message}',
+            'style': '{',
+        },
+    },
+    'handlers': {
+        'console': {
+            'class': 'logging.StreamHandler',
+            'formatter': 'standard',
+        },
+    },
+    'loggers': {
+        'tracks': {
+            'handlers': ['console'],
+            'level': 'INFO',
+            # Handled here only, so a root handler added later can't print it twice.
+            'propagate': False,
+        },
+    },
+}
