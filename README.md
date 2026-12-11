@@ -230,7 +230,7 @@ Links are signed tokens: `/listen/<token>/`. They identify the track and file ty
 - **Tests:** tests create tracks directly in the database when testing lists and links, so they don't depend on uploads or ffmpeg. The long-track test generates a four-minute tone using ffmpeg, because the supplied samples are short.
 - **Debug page:** `/debug/tracks/` lists every track with a player. It's deliberately insecure, clearly labelled, only available when `DEBUG` is enabled, and escapes user-controlled content to prevent HTML injection.
 - **Upload helper:** `make upload` is a Django management command that submits through the API in-process as the first superuser. It needs no password and refuses to run unless `DEBUG` is enabled.
-- **Linting and formatting:** Ruff, with development dependencies kept in `requirements-dev.txt` so production doesn't need them.
+- **Linting and formatting:** Ruff, including its Bandit security rules (three deliberate exceptions are marked in the code with reasons), with development dependencies kept in `requirements-dev.txt` so production doesn't need them.
 - **Python:** 3.13, because Django 6.1 supports 3.12 to 3.14 (my default `python3` was 3.15). CI runs 3.13 too.
 - **Git history:** I rewrote the history once to tidy the README, which stripped commit signatures, then re-signed the commits using their original dates. That's why GitHub shows every commit verified at the same time. Gaps in the commit history coincide with local environment setup.
 - **Migrations:** switching to an integer primary key rewrote `0001_initial` rather than adding a migration, since nothing had been deployed. A live database would need a proper migration.

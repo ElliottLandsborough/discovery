@@ -143,7 +143,9 @@ def transcode_to_mp3(source_path, output_path, start_seconds=0, max_seconds=None
         str(output_path),
     ]  # fmt: skip
     try:
-        subprocess.run(command, check=True, capture_output=True)
+        # S603: the command is a list with no shell, so a filename can't inject a
+        # command; the paths are ones this code chose.
+        subprocess.run(command, check=True, capture_output=True)  # noqa: S603
     except subprocess.CalledProcessError as error:
         # CalledProcessError's message is only the command and exit code: ffmpeg's
         # reason is on stderr. Keep its end (where the error is) in the exception,

@@ -64,7 +64,8 @@ def pick_with_native_dialog():
         return None
 
     try:
-        result = subprocess.run(command, capture_output=True, text=True, check=False)
+        # S603: one of the fixed commands above, as a list with no shell.
+        result = subprocess.run(command, capture_output=True, text=True, check=False)  # noqa: S603
     except OSError:
         return None
     # All of these exit non-zero when the user cancels.

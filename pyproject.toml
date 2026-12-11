@@ -22,7 +22,12 @@ select = [
     "B",       # flake8-bugbear: likely bugs, such as mutable default arguments
     "UP",      # pyupgrade: older syntax that has a modern replacement
     "DJ",      # flake8-django: Django-specific mistakes
+    "S",       # flake8-bandit: security problems, such as hardcoded secrets
 ]
+
+[tool.ruff.lint.per-file-ignores]
+# Test passwords and the ffmpeg call that makes a test tone aren't security problems.
+"tracks/tests.py" = ["S"]
 
 [tool.ruff.format]
 # The Django template code uses single quotes; keep them rather than
