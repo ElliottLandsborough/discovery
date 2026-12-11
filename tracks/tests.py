@@ -1,13 +1,16 @@
 import hashlib
+import io
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from datetime import timedelta
 from pathlib import Path
+from types import ModuleType
 from typing import TYPE_CHECKING
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import mutagen
 import mutagen.mp3
@@ -15,17 +18,29 @@ from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.core.management import CommandError, call_command
 from django.db.models.fields.files import FieldFile
-from django.test import SimpleTestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
-from rest_framework import status
+from rest_framework import serializers, status
+from rest_framework.exceptions import NotAuthenticated
 from rest_framework.pagination import PageNumberPagination
-from rest_framework.test import APITestCase
+from rest_framework.request import Request
+from rest_framework.test import APIRequestFactory, APITestCase
 
-from .audio import preview_window, process_track, transcode_to_mp3
-from .links import SIGNER, make_token, read_token
+from .audio import (
+    make_listening_files,
+    preview_window,
+    process_track,
+    read_duration,
+    transcode_to_mp3,
+)
+from .links import SIGNER, STREAM, make_token, read_token
+from .management.commands import upload_track
 from .models import AudioFormat, ProcessingStatus, Profile, Tier, Track
+from .requests import authenticated_user
+from .serializers import TrackSerializer
 
 if TYPE_CHECKING:
     # The test client's response type: a response plus .data. Only the type stubs
@@ -350,6 +365,68 @@ class TrackUploadTests(APITestCase):
                 self.assertEqual(Track.objects.count(), 0)
 
 
+@override_settings(MEDIA_ROOT=TEST_MEDIA_ROOT)
+class TrackUploadEdgeCaseTests(APITestCase):
+    """Checks that normal uploads never reach, because an earlier step already
+    guards them. Each is tested on its own, so it still works if that changes."""
+
+    def setUp(self) -> None:
+        self.user = User.objects.create_user('musician', password='correct-password')
+
+    def unprocessed_track(self, contents: bytes) -> Track:
+        """A track whose stored original holds these bytes, with nothing processed yet."""
+        track = Track(
+            owner=self.user,
+            title='Unprocessed',
+            original_filename='upload.mp3',
+            format=AudioFormat.MP3,
+            file_size_bytes=len(contents),
+        )
+        track.original_file.save('original.mp3', ContentFile(contents), save=False)
+        track.save()
+        return track
+
+    def test_files_over_the_size_limit_are_rejected(self) -> None:
+        self.client.force_authenticate(self.user)
+        # Lower the limit rather than upload 200 MB in a test.
+        with patch('tracks.serializers.MAX_UPLOAD_BYTES', 1000), open(MP3_ASSET, 'rb') as audio:
+            response = self.client.post(
+                '/api/tracks/', {'title': 'Too big', 'file': audio}, format='multipart'
+            )
+
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn('too large', str(response.data['file']))
+        self.assertEqual(Track.objects.count(), 0)
+
+    def test_create_refuses_a_file_that_isnt_audio(self) -> None:
+        # validate_file() refuses these first; create() checks again rather than
+        # saving a track with no format.
+        not_audio = SimpleUploadedFile('notes.mp3', b'This is a text file, not audio.\n')
+
+        with self.assertRaises(serializers.ValidationError):
+            TrackSerializer().create({'title': 'Not audio', 'file': not_audio, 'owner': self.user})
+        self.assertEqual(Track.objects.count(), 0)
+
+    def test_reading_the_duration_of_an_unrecognised_file_fails_clearly(self) -> None:
+        # mutagen returns None when it can't tell what kind of file it is at all.
+        # (A broken file of a kind it recognises raises mutagen's own error.)
+        # Stored originals are always named .mp3 or .wav, so fake that result.
+        track = self.unprocessed_track(b'not audio at all')
+
+        with (
+            patch('tracks.audio.mutagen.File', return_value=None),
+            self.assertRaisesMessage(ValueError, 'mutagen could not read the file as audio'),
+        ):
+            read_duration(track)
+
+    def test_listening_files_need_the_duration_first(self) -> None:
+        track = self.unprocessed_track(MP3_ASSET.read_bytes())
+
+        with self.assertRaisesMessage(ValueError, 'read the duration before making'):
+            make_listening_files(track)
+        self.assertFalse(track.preview_file)
+
+
 class TrackListTests(APITestCase):
     """GET /api/tracks/ lists the logged-in user's tracks, newest first, in pages."""
 
@@ -659,6 +736,14 @@ class TrackLinkTests(APITestCase):
         self.assertEqual(self.fetch(f'/listen/{edited}/')[0], 404)
         self.assertEqual(self.fetch('/listen/not-a-real-token/')[0], 404)
 
+    def test_a_link_to_a_file_that_isnt_made_yet_is_refused(self) -> None:
+        # A Premium track still being processed: the original exists, the stream doesn't.
+        self.set_tier(self.user, Tier.PREMIUM)
+        track = make_ready_track(self.user)
+        track.stream_file.delete(save=True)
+
+        self.assertEqual(self.fetch(f'/listen/{make_token(track, STREAM)}/')[0], 404)
+
     def test_a_signed_token_for_an_unknown_kind_of_file_is_refused(self) -> None:
         # Only tracks.links signs tokens, so this can't come from outside; if a
         # bug ever made one, it's a 404 like any other bad token, not a crash.
@@ -835,3 +920,186 @@ class PreviewWindowTests(SimpleTestCase):
                 self.assertGreaterEqual(start, 0)
                 if duration >= 1:
                     self.assertLessEqual(start + length, duration)
+
+
+# The command posts as 127.0.0.1:8000. Outside tests, DEBUG allows that host on
+# its own, but only while ALLOWED_HOSTS is empty, and the test runner adds
+# 'testserver' to it. So the host is allowed explicitly here.
+@override_settings(MEDIA_ROOT=TEST_MEDIA_ROOT, DEBUG=True, ALLOWED_HOSTS=['127.0.0.1'])
+class UploadTrackCommandTests(APITestCase):
+    """`make upload`: python manage.py upload_track, run in-process here.
+
+    It runs only with DEBUG on, so the class turns it on; the test runner
+    otherwise runs everything with DEBUG off.
+    """
+
+    def setUp(self) -> None:
+        self.admin = User.objects.create_superuser('admin', password='admin-password')
+
+    def run_command(self, *args: str) -> str:
+        """Run upload_track with these arguments and return what it printed."""
+        output = io.StringIO()
+        call_command('upload_track', *args, stdout=output)
+        return output.getvalue()
+
+    def test_uploads_through_the_api_and_prints_the_share_links(self) -> None:
+        output = self.run_command(str(MP3_ASSET), '--title', 'Amen')
+
+        track = Track.objects.get()
+        # The first superuser, as "the admin user" from the setup steps.
+        self.assertEqual(track.owner, self.admin)
+        self.assertEqual(track.title, 'Amen')
+        self.assertEqual(track.status, ProcessingStatus.READY)
+        self.assertIn('Uploaded "Amen" (mp3, 366,352 bytes)', output)
+        # Basic tier: a preview link only, pointing at the dev server.
+        self.assertIn('Share links (Basic tier):', output)
+        self.assertIn('preview   http://127.0.0.1:8000/listen/', output)
+        self.assertNotIn('stream ', output)
+
+    def test_uploads_as_another_user_when_asked(self) -> None:
+        alice = User.objects.create_user('alice', password='alice-password')
+
+        self.run_command(str(MP3_ASSET), '--user', 'alice')
+
+        self.assertEqual(Track.objects.get().owner, alice)
+
+    def test_refuses_to_run_without_debug(self) -> None:
+        with (
+            self.settings(DEBUG=False),
+            self.assertRaisesMessage(CommandError, 'only runs with DEBUG on'),
+        ):
+            self.run_command(str(MP3_ASSET))
+        self.assertEqual(Track.objects.count(), 0)
+
+    def test_needs_an_admin_user(self) -> None:
+        self.admin.delete()
+
+        with self.assertRaisesMessage(CommandError, 'No admin user yet'):
+            self.run_command(str(MP3_ASSET))
+
+    def test_refuses_an_unknown_user(self) -> None:
+        with self.assertRaisesMessage(CommandError, 'No user called nobody.'):
+            self.run_command(str(MP3_ASSET), '--user', 'nobody')
+
+    def test_refuses_a_path_that_isnt_a_file(self) -> None:
+        with self.assertRaisesMessage(CommandError, 'Not a file: /no/such/song.mp3'):
+            self.run_command('/no/such/song.mp3')
+
+    def test_stops_when_no_file_is_chosen_in_the_picker(self) -> None:
+        with (
+            patch('tracks.management.commands.upload_track.pick_file', return_value=''),
+            self.assertRaisesMessage(CommandError, 'No file chosen.'),
+        ):
+            self.run_command()
+
+    def test_reports_why_the_api_refused_the_upload(self) -> None:
+        with tempfile.TemporaryDirectory() as workdir:
+            not_audio = Path(workdir) / 'notes.mp3'
+            not_audio.write_text('This is a text file, not audio.\n')
+
+            with self.assertRaisesMessage(
+                CommandError, 'Upload refused (400): file: File must be an MP3 or WAV audio file.'
+            ):
+                self.run_command(str(not_audio))
+        self.assertEqual(Track.objects.count(), 0)
+
+
+class FilePickerTests(SimpleTestCase):
+    """How upload_track asks for a file when no path is given.
+
+    Each picker is faked, so these run the same on any machine, with or
+    without a desktop, and never open a real dialog.
+    """
+
+    MODULE = 'tracks.management.commands.upload_track'
+
+    def test_native_picker_returns_the_chosen_path(self) -> None:
+        chosen = subprocess.CompletedProcess([], returncode=0, stdout='/music/song.mp3\n')
+        with (
+            patch(f'{self.MODULE}.platform.system', return_value='Darwin'),
+            patch(f'{self.MODULE}.subprocess.run', return_value=chosen),
+        ):
+            self.assertEqual(upload_track.pick_with_native_dialog(), '/music/song.mp3')
+
+    def test_native_picker_returns_nothing_when_cancelled(self) -> None:
+        # The pickers all exit non-zero when the user cancels.
+        cancelled = subprocess.CompletedProcess([], returncode=1, stdout='')
+        with (
+            patch(f'{self.MODULE}.platform.system', return_value='Windows'),
+            patch(f'{self.MODULE}.subprocess.run', return_value=cancelled),
+        ):
+            self.assertEqual(upload_track.pick_with_native_dialog(), '')
+
+    def test_no_native_picker_on_a_linux_without_zenity_or_kdialog(self) -> None:
+        with (
+            patch(f'{self.MODULE}.platform.system', return_value='Linux'),
+            patch(f'{self.MODULE}.shutil.which', return_value=None),
+        ):
+            self.assertIsNone(upload_track.pick_with_native_dialog())
+
+    def test_native_picker_that_cant_start_counts_as_unavailable(self) -> None:
+        with (
+            patch(f'{self.MODULE}.platform.system', return_value='Linux'),
+            patch(f'{self.MODULE}.shutil.which', return_value='/usr/bin/zenity'),
+            patch(f'{self.MODULE}.subprocess.run', side_effect=OSError),
+        ):
+            self.assertIsNone(upload_track.pick_with_native_dialog())
+
+    def test_tkinter_picker_without_a_display_counts_as_unavailable(self) -> None:
+        # A stand-in tkinter whose window can't open, as over SSH. A real one
+        # isn't installed everywhere (Homebrew's Python, the Docker image).
+        fake_tkinter = ModuleType('tkinter')
+        tcl_error = type('TclError', (Exception,), {})
+        vars(fake_tkinter).update(
+            TclError=tcl_error, Tk=Mock(side_effect=tcl_error), filedialog=ModuleType('filedialog')
+        )
+        with patch.dict(sys.modules, {'tkinter': fake_tkinter}):
+            self.assertIsNone(upload_track.pick_with_tkinter())
+
+    def test_uses_the_first_picker_that_is_available(self) -> None:
+        with (
+            patch(f'{self.MODULE}.pick_with_native_dialog', return_value=None),
+            patch(f'{self.MODULE}.pick_with_tkinter', return_value='/music/break.wav'),
+        ):
+            self.assertEqual(upload_track.pick_file(), '/music/break.wav')
+
+    def test_falls_back_to_typing_a_path_without_any_picker(self) -> None:
+        # Quotes are removed, as when a file is dragged into the terminal.
+        with (
+            patch(f'{self.MODULE}.pick_with_native_dialog', return_value=None),
+            patch(f'{self.MODULE}.pick_with_tkinter', return_value=None),
+            patch('builtins.input', return_value="'/music/song.mp3' "),
+        ):
+            self.assertEqual(upload_track.pick_file(), '/music/song.mp3')
+
+
+class UserAdminTests(TestCase):
+    """The tier is edited on the user's admin page, but not while adding a user."""
+
+    def setUp(self) -> None:
+        self.admin = User.objects.create_superuser('admin', password='admin-password')
+        self.client.force_login(self.admin)
+
+    def test_tier_is_on_the_user_edit_page(self) -> None:
+        response = self.client.get(reverse('admin:auth_user_change', args=[self.admin.pk]))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'name="profile-0-tier"')
+
+    def test_tier_is_not_on_the_add_user_page(self) -> None:
+        # The signal creates the profile when the user is saved; an inline here
+        # would try to create a second one.
+        response = self.client.get(reverse('admin:auth_user_add'))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertNotContains(response, 'profile-0-tier')
+
+
+class AuthenticatedUserTests(SimpleTestCase):
+    """authenticated_user() refuses rather than returning an anonymous user."""
+
+    def test_an_anonymous_request_is_refused(self) -> None:
+        anonymous = Request(APIRequestFactory().get('/api/tracks/'))
+
+        with self.assertRaises(NotAuthenticated):
+            authenticated_user(anonymous)

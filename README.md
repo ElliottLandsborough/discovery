@@ -123,7 +123,7 @@ Set it back to Basic and the stream and original links stop working, including l
 - **Processing:** mutagen reads the duration, then ffmpeg converts each upload into a preview clip and a full-length stream, both 128 kbps MP3s.
 - **Tiers:** every user has a tier (Basic by default), changed in the admin. Basic gets a preview link; Premium and Enterprise also get stream and original links. Links work without logging in, and the owner's tier is checked on every play.
 - **Extras:** GitHub Actions builds a test image from the `Dockerfile` (Python 3.13 and ffmpeg), runs `make lint`, `make typecheck` and `make coverage` inside it on every push to main and every pull request, and uploads coverage to Codecov. `make docker-test` runs the same thing locally. Makefile targets include `make install`, `make test`, `make coverage`, `make docker-test`, `make lint`, `make typecheck`, `make format`, `make upload` and `make clean`. There's also a development-only page at `/debug/tracks/`.
-- **Tests:** 49, run with `python manage.py test`.
+- **Tests:** 72, run with `python manage.py test`.
 
 ### What still needs to be done
 
