@@ -6,6 +6,7 @@ import tempfile
 import time
 from datetime import timedelta
 from pathlib import Path
+from typing import TYPE_CHECKING
 from unittest.mock import patch
 
 import mutagen
@@ -14,6 +15,7 @@ from django.conf import settings
 from django.contrib.auth.models import User
 from django.core.files.base import ContentFile
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db.models.fields.files import FieldFile
 from django.test import SimpleTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
@@ -22,8 +24,13 @@ from rest_framework.pagination import PageNumberPagination
 from rest_framework.test import APITestCase
 
 from .audio import preview_window, process_track, transcode_to_mp3
-from .links import make_token, read_token
+from .links import SIGNER, make_token, read_token
 from .models import AudioFormat, ProcessingStatus, Profile, Tier, Track
+
+if TYPE_CHECKING:
+    # The test client's response type: a response plus .data. Only the type stubs
+    # define this name, so it's imported for the type checker alone.
+    from rest_framework.response import _MonkeyPatchedResponse
 
 AUDIO_ASSETS = Path(settings.BASE_DIR) / 'assets' / 'audio'
 MP3_ASSET = AUDIO_ASSETS / 'davihugo-think-break-with-amen-break-amen-think-break-457749.mp3'
@@ -38,23 +45,23 @@ class ApiAuthenticationTests(APITestCase):
     CORRECT_PASSWORD = 'correct-password'
     WRONG_PASSWORD = 'wrong-password'
 
-    def test_logged_out_user_is_refused(self):
+    def test_logged_out_user_is_refused(self) -> None:
         response = self.client.get(self.API_ROOT)
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
-    def test_logged_in_user_is_allowed(self):
+    def test_logged_in_user_is_allowed(self) -> None:
         user = User.objects.create_user(self.TEST_USER, password=self.CORRECT_PASSWORD)
         self.client.force_authenticate(user)
         response = self.client.get(self.API_ROOT)
         self.assertEqual(response.status_code, status.HTTP_200_OK)
 
-    def test_wrong_password_is_refused(self):
+    def test_wrong_password_is_refused(self) -> None:
         User.objects.create_user(self.TEST_USER, password=self.CORRECT_PASSWORD)
         self.client.login(username=self.TEST_USER, password=self.WRONG_PASSWORD)
         response = self.client.get(self.API_ROOT)
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
-    def test_correct_password_is_allowed(self):
+    def test_correct_password_is_allowed(self) -> None:
         User.objects.create_user(self.TEST_USER, password=self.CORRECT_PASSWORD)
         self.client.login(username=self.TEST_USER, password=self.CORRECT_PASSWORD)
         response = self.client.get(self.API_ROOT)
@@ -76,23 +83,23 @@ class TrackUploadTests(APITestCase):
 
     # Runs once, after every test in the class has finished.
     @classmethod
-    def tearDownClass(cls):
+    def tearDownClass(cls) -> None:
         shutil.rmtree(TEST_MEDIA_ROOT, ignore_errors=True)
         super().tearDownClass()
 
     # Runs before each test. Each test gets a fresh, empty test database
     # (APITestCase rolls back after every test), so the user is created again.
-    def setUp(self):
+    def setUp(self) -> None:
         self.user = User.objects.create_user('musician', password='correct-password')
 
-    def upload(self, path, title='Test track'):
+    def upload(self, path: Path, title: str = 'Test track') -> '_MonkeyPatchedResponse':
         """Upload a file from disk as a multipart form, the way a real client would."""
         with open(path, 'rb') as audio:
             return self.client.post(
                 self.UPLOAD_URL, {'title': title, 'file': audio}, format='multipart'
             )
 
-    def test_logged_out_user_cannot_upload(self):
+    def test_logged_out_user_cannot_upload(self) -> None:
         # No force_authenticate call, so this request is anonymous.
         response = self.upload(MP3_ASSET)
 
@@ -101,7 +108,7 @@ class TrackUploadTests(APITestCase):
         # ...and nothing was saved.
         self.assertEqual(Track.objects.count(), 0)
 
-    def test_user_can_upload_mp3(self):
+    def test_user_can_upload_mp3(self) -> None:
         # Logs the client in as this user without going through a password check.
         self.client.force_authenticate(self.user)
 
@@ -121,15 +128,17 @@ class TrackUploadTests(APITestCase):
         # Matching sizes means the whole file arrived, not a truncated copy.
         self.assertEqual(track.file_size_bytes, MP3_ASSET.stat().st_size)
         # The file was actually written to storage, not just recorded in the database.
+        assert track.original_file.name is not None
         self.assertTrue(track.original_file.storage.exists(track.original_file.name))
         # Processing ran during the upload: the duration was read from the file
         # itself (11.37 s), and the response already shows it.
         self.assertEqual(track.status, ProcessingStatus.READY)
+        assert track.duration_seconds is not None
         self.assertAlmostEqual(track.duration_seconds, 11.37, places=2)
         self.assertAlmostEqual(response.data['duration_seconds'], 11.37, places=2)
 
     # The same checks as the MP3 test, for the other accepted format.
-    def test_user_can_upload_wav(self):
+    def test_user_can_upload_wav(self) -> None:
         self.client.force_authenticate(self.user)
 
         response = self.upload(WAV_ASSET, title='Funky Drummer')
@@ -140,12 +149,14 @@ class TrackUploadTests(APITestCase):
         self.assertEqual(track.format, AudioFormat.WAV)
         self.assertEqual(track.original_filename, WAV_ASSET.name)
         self.assertEqual(track.file_size_bytes, WAV_ASSET.stat().st_size)
+        assert track.original_file.name is not None
         self.assertTrue(track.original_file.storage.exists(track.original_file.name))
         # The Funky Drummer clip is 2.35 s long.
         self.assertEqual(track.status, ProcessingStatus.READY)
+        assert track.duration_seconds is not None
         self.assertAlmostEqual(track.duration_seconds, 2.35, places=2)
 
-    def test_upload_records_sha256_of_original(self):
+    def test_upload_records_sha256_of_original(self) -> None:
         """The checksum is the SHA-256 of exactly the bytes the user sent."""
         self.client.force_authenticate(self.user)
         # Worked out independently of the app's own hashing code, straight from
@@ -164,7 +175,7 @@ class TrackUploadTests(APITestCase):
         with track.original_file.open('rb') as stored:
             self.assertEqual(hashlib.sha256(stored.read()).hexdigest(), expected)
 
-    def assert_is_128k_mp3(self, stored_file, expected_seconds):
+    def assert_is_128k_mp3(self, stored_file: FieldFile, expected_seconds: float) -> None:
         """Check a stored file against the spec: an MP3, at a constant 128 kbps,
         of the expected length. Read with mutagen, independently of ffmpeg."""
         with stored_file.open('rb') as audio:
@@ -177,7 +188,7 @@ class TrackUploadTests(APITestCase):
         # MP3 encoding pads the end slightly (a few hundredths of a second).
         self.assertAlmostEqual(parsed.info.length, expected_seconds, delta=0.1)
 
-    def test_processing_creates_128k_mp3s_next_to_the_original(self):
+    def test_processing_creates_128k_mp3s_next_to_the_original(self) -> None:
         self.client.force_authenticate(self.user)
 
         self.upload(WAV_ASSET)
@@ -193,7 +204,7 @@ class TrackUploadTests(APITestCase):
         self.assert_is_128k_mp3(track.preview_file, expected_seconds=1)
         self.assert_is_128k_mp3(track.stream_file, expected_seconds=2.35)
 
-    def test_mp3_uploads_are_re_encoded_at_128k(self):
+    def test_mp3_uploads_are_re_encoded_at_128k(self) -> None:
         # The test MP3 is 256 kbps; the brief wants 128 kbps for every listening file.
         self.client.force_authenticate(self.user)
 
@@ -205,7 +216,7 @@ class TrackUploadTests(APITestCase):
         self.assert_is_128k_mp3(track.preview_file, expected_seconds=5)
         self.assert_is_128k_mp3(track.stream_file, expected_seconds=11.37)
 
-    def test_song_length_track_gets_a_30_second_preview_from_15_percent_in(self):
+    def test_song_length_track_gets_a_30_second_preview_from_15_percent_in(self) -> None:
         # Both test assets are short, so generate a 4-minute tone with ffmpeg:
         # a typical song length, long enough to hit the 30-second cap.
         with tempfile.TemporaryDirectory() as workdir:
@@ -222,6 +233,7 @@ class TrackUploadTests(APITestCase):
                 self.upload(song)
 
         track = Track.objects.get()
+        assert track.duration_seconds is not None
         self.assertAlmostEqual(track.duration_seconds, 240, delta=0.1)
         # 15% of 240 s is 36 s: the preview starts at 0:36 and is capped at 30 s.
         preview_call, stream_call = transcode.call_args_list
@@ -231,7 +243,7 @@ class TrackUploadTests(APITestCase):
         self.assert_is_128k_mp3(track.preview_file, expected_seconds=30)
         self.assert_is_128k_mp3(track.stream_file, expected_seconds=240)
 
-    def test_stored_files_are_not_readable_by_other_users_on_the_server(self):
+    def test_stored_files_are_not_readable_by_other_users_on_the_server(self) -> None:
         self.client.force_authenticate(self.user)
 
         self.upload(MP3_ASSET)
@@ -246,7 +258,7 @@ class TrackUploadTests(APITestCase):
         folder = Path(track.original_file.path).parent
         self.assertEqual(os.stat(folder).st_mode & 0o777, 0o750)
 
-    def test_reprocessing_replaces_copies_instead_of_piling_them_up(self):
+    def test_reprocessing_replaces_copies_instead_of_piling_them_up(self) -> None:
         self.client.force_authenticate(self.user)
         self.upload(MP3_ASSET)
         track = Track.objects.get()
@@ -256,6 +268,7 @@ class TrackUploadTests(APITestCase):
 
         track.refresh_from_db()
         # Same names as before, not preview_a1B2c3.mp3 next to a stale preview.mp3...
+        assert track.preview_file.name is not None and track.stream_file.name is not None
         self.assertEqual(Path(track.preview_file.name).name, 'preview.mp3')
         self.assertEqual(Path(track.stream_file.name).name, 'stream.mp3')
         # ...and nothing else left in the folder.
@@ -265,7 +278,7 @@ class TrackUploadTests(APITestCase):
             ['original.mp3', 'preview.mp3', 'stream.mp3'],
         )
 
-    def test_upload_is_kept_when_processing_fails(self):
+    def test_upload_is_kept_when_processing_fails(self) -> None:
         """A file that passes the upload checks but can't be processed is still saved,
         marked failed, rather than the whole upload erroring."""
         self.client.force_authenticate(self.user)
@@ -290,7 +303,7 @@ class TrackUploadTests(APITestCase):
         self.assertEqual(response.data['status'], 'failed')
         self.assertIn(str(track.id), logs.output[0])
 
-    def test_ffmpeg_failures_are_logged_with_ffmpegs_reason(self):
+    def test_ffmpeg_failures_are_logged_with_ffmpegs_reason(self) -> None:
         """When ffmpeg can't convert a file, the log says why, not just 'exit status 1'."""
         self.client.force_authenticate(self.user)
         # A WAV header, so it passes the upload check, followed by junk ffmpeg can't decode.
@@ -310,7 +323,7 @@ class TrackUploadTests(APITestCase):
         # ffmpeg's own explanation, which CalledProcessError alone would leave out.
         self.assertIn('Invalid data found when processing input', logs.output[0])
 
-    def test_text_file_renamed_as_audio_is_rejected(self):
+    def test_text_file_renamed_as_audio_is_rejected(self) -> None:
         """The file's contents decide its format, not its name."""
         self.client.force_authenticate(self.user)
 
@@ -342,12 +355,18 @@ class TrackListTests(APITestCase):
 
     LIST_URL = '/api/tracks/'
 
-    def setUp(self):
+    def setUp(self) -> None:
         # Two users, so every test can check that one never sees the other's tracks.
         self.user = User.objects.create_user('musician', password='correct-password')
         self.other_user = User.objects.create_user('someone-else', password='correct-password')
 
-    def make_track(self, owner, title, audio_format=AudioFormat.MP3, duration_seconds=None):
+    def make_track(
+        self,
+        owner: User,
+        title: str,
+        audio_format: str = AudioFormat.MP3,
+        duration_seconds: float | None = None,
+    ) -> Track:
         """Create a track straight in the database, skipping the upload endpoint.
 
         Listing only reads database rows, so no real file is needed: original_file
@@ -364,7 +383,7 @@ class TrackListTests(APITestCase):
             duration_seconds=duration_seconds,
         )
 
-    def test_logged_out_user_cannot_list(self):
+    def test_logged_out_user_cannot_list(self) -> None:
         self.make_track(self.user, 'Private demo')
 
         response = self.client.get(self.LIST_URL)
@@ -372,7 +391,7 @@ class TrackListTests(APITestCase):
         # Refused outright: no partial or empty list for anonymous users.
         self.assertEqual(response.status_code, status.HTTP_403_FORBIDDEN)
 
-    def test_user_with_no_tracks_gets_an_empty_list(self):
+    def test_user_with_no_tracks_gets_an_empty_list(self) -> None:
         # Another user's track exists, but this user has none of their own.
         self.make_track(self.other_user, 'Not mine')
         self.client.force_authenticate(self.user)
@@ -384,7 +403,7 @@ class TrackListTests(APITestCase):
         self.assertEqual(response.data['count'], 0)
         self.assertEqual(response.data['results'], [])
 
-    def test_user_only_sees_their_own_tracks(self):
+    def test_user_only_sees_their_own_tracks(self) -> None:
         # The most important list test: one user's tracks must never leak to another.
         mine = self.make_track(self.user, 'Mine')
         self.make_track(self.other_user, 'Theirs')
@@ -397,7 +416,7 @@ class TrackListTests(APITestCase):
         returned_uuids = [track['uuid'] for track in response.data['results']]
         self.assertEqual(returned_uuids, [str(mine.uuid)])
 
-    def test_list_includes_duration_and_format(self):
+    def test_list_includes_duration_and_format(self) -> None:
         # The brief asks for both in the list.
         self.make_track(self.user, 'Loop', audio_format=AudioFormat.WAV, duration_seconds=7.5)
         self.client.force_authenticate(self.user)
@@ -408,7 +427,7 @@ class TrackListTests(APITestCase):
         self.assertEqual(track['format'], 'wav')
         self.assertEqual(track['duration_seconds'], 7.5)
 
-    def test_duration_is_null_until_processing_has_run(self):
+    def test_duration_is_null_until_processing_has_run(self) -> None:
         # A track that hasn't been processed yet has no duration. The API says so
         # with null rather than a made-up 0, and the status shows why.
         self.make_track(self.user, 'Just uploaded', duration_seconds=None)
@@ -420,7 +439,7 @@ class TrackListTests(APITestCase):
         self.assertIsNone(track['duration_seconds'])
         self.assertEqual(track['status'], 'pending')
 
-    def test_tracks_are_listed_newest_first(self):
+    def test_tracks_are_listed_newest_first(self) -> None:
         older = self.make_track(self.user, 'Older')
         newer = self.make_track(self.user, 'Newer')
         # Set the times explicitly: two tracks created in the same instant would
@@ -435,7 +454,7 @@ class TrackListTests(APITestCase):
         titles = [track['title'] for track in response.data['results']]
         self.assertEqual(titles, ['Newer', 'Older'])
 
-    def test_stored_file_path_is_not_exposed(self):
+    def test_stored_file_path_is_not_exposed(self) -> None:
         # The list must not reveal where files live on disk or give a direct link
         # to the original: access to files is decided by tier, not by the list.
         self.make_track(self.user, 'Secret path')
@@ -447,7 +466,7 @@ class TrackListTests(APITestCase):
         self.assertNotIn('original_file', track)
         self.assertNotIn('file', track)
 
-    def test_tracks_are_identified_by_uuid_never_by_integer_id(self):
+    def test_tracks_are_identified_by_uuid_never_by_integer_id(self) -> None:
         # Internally tracks have an ordinary integer id (1, 2, 3...), which is what
         # developers see in the admin, logs and database. Outside the server only
         # the random UUID is used, so nobody can count tracks or guess the next one.
@@ -464,7 +483,7 @@ class TrackListTests(APITestCase):
     # PageNumberPagination reads PAGE_SIZE once, when Django starts, so changing the
     # setting in a test has no effect; patching the class attribute does.
     @patch.object(PageNumberPagination, 'page_size', 2)
-    def test_long_lists_are_split_into_pages(self):
+    def test_long_lists_are_split_into_pages(self) -> None:
         # A small page size for the test, so three tracks are enough to need a second page.
         for number in range(3):
             self.make_track(self.user, f'Track {number}')
@@ -479,7 +498,7 @@ class TrackListTests(APITestCase):
         self.assertEqual(len(second_page.data['results']), 1)
         self.assertIsNone(second_page.data['next'])
 
-    def test_number_of_queries_does_not_grow_with_the_number_of_tracks(self):
+    def test_number_of_queries_does_not_grow_with_the_number_of_tracks(self) -> None:
         # Guards against the "N+1 queries" problem: a list that runs one extra
         # query per track gets slower with every upload. However many tracks
         # there are, listing should take the same small number of queries:
@@ -497,7 +516,7 @@ class TrackListTests(APITestCase):
         self.assertEqual(len(response.data['results']), 10)
 
 
-def make_ready_track(owner, title='Demo'):
+def make_ready_track(owner: User, title: str = 'Demo') -> Track:
     """A processed track whose three files hold recognisable bytes."""
     track = Track(
         owner=owner,
@@ -524,47 +543,49 @@ class TrackLinkTests(APITestCase):
 
     LIST_URL = '/api/tracks/'
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.user = User.objects.create_user('musician', password='correct-password')
 
-    def set_tier(self, user, tier):
+    def set_tier(self, user: User, tier: str) -> None:
         Profile.objects.filter(user=user).update(tier=tier)
 
-    def links_in_list(self):
+    def links_in_list(self) -> dict[str, str]:
         """The links the owner sees for their (only) track in GET /api/tracks/."""
         # Load the user fresh, as a real request does, so a tier changed with
         # set_tier() is seen (self.user still holds its old profile in memory).
         self.client.force_authenticate(User.objects.get(pk=self.user.pk))
         response = self.client.get(self.LIST_URL)
         self.client.force_authenticate(None)  # log out again: links are for strangers
-        return response.data['results'][0]['links']
+        links: dict[str, str] = response.data['results'][0]['links']
+        return links
 
-    def fetch(self, url):
+    def fetch(self, url: str) -> tuple[int, bytes]:
         """Fetch a link as an anonymous visitor; returns (status, body bytes)."""
         response = self.client.get(url)
-        body = b''.join(response.streaming_content) if response.status_code == 200 else b''
+        # getvalue() reads the whole body, including a streamed file response's.
+        body = response.getvalue() if response.status_code == 200 else b''
         return response.status_code, body
 
     # --- Which links each tier gets ---
 
-    def test_basic_gets_only_the_preview_link(self):
+    def test_basic_gets_only_the_preview_link(self) -> None:
         make_ready_track(self.user)
 
         self.assertEqual(set(self.links_in_list()), {'preview'})
 
-    def test_premium_gets_preview_stream_and_original_links(self):
+    def test_premium_gets_preview_stream_and_original_links(self) -> None:
         self.set_tier(self.user, Tier.PREMIUM)
         make_ready_track(self.user)
 
         self.assertEqual(set(self.links_in_list()), {'preview', 'stream', 'original'})
 
-    def test_enterprise_gets_everything_premium_gets(self):
+    def test_enterprise_gets_everything_premium_gets(self) -> None:
         self.set_tier(self.user, Tier.ENTERPRISE)
         make_ready_track(self.user)
 
         self.assertEqual(set(self.links_in_list()), {'preview', 'stream', 'original'})
 
-    def test_no_links_to_files_that_dont_exist_yet(self):
+    def test_no_links_to_files_that_dont_exist_yet(self) -> None:
         # A track still waiting for processing has an original but no preview.
         self.set_tier(self.user, Tier.PREMIUM)
         track = make_ready_track(self.user)
@@ -576,7 +597,7 @@ class TrackLinkTests(APITestCase):
 
     # --- The links themselves ---
 
-    def test_links_play_the_right_file_for_anyone_without_logging_in(self):
+    def test_links_play_the_right_file_for_anyone_without_logging_in(self) -> None:
         self.set_tier(self.user, Tier.PREMIUM)
         make_ready_track(self.user)
         links = self.links_in_list()
@@ -591,7 +612,7 @@ class TrackLinkTests(APITestCase):
             with self.subTest(link=kind):
                 self.assertEqual(self.fetch(links[kind]), (200, body))
 
-    def test_the_same_file_always_gets_the_same_link(self):
+    def test_the_same_file_always_gets_the_same_link(self) -> None:
         # A musician who looks at their tracks twice should see the same links,
         # not a new one each time (confusing to share, and defeats caching).
         make_ready_track(self.user)
@@ -602,7 +623,7 @@ class TrackLinkTests(APITestCase):
 
         self.assertEqual(first, an_hour_later)
 
-    def test_link_tokens_carry_the_uuid_not_the_integer_id(self):
+    def test_link_tokens_carry_the_uuid_not_the_integer_id(self) -> None:
         # Tokens are signed but readable, so an integer id inside one would tell
         # anyone roughly how many tracks exist.
         track = make_ready_track(self.user)
@@ -610,12 +631,12 @@ class TrackLinkTests(APITestCase):
 
         self.assertEqual(read_token(token), (str(track.uuid), 'preview'))
 
-    def test_links_are_absolute_urls_a_musician_can_paste_anywhere(self):
+    def test_links_are_absolute_urls_a_musician_can_paste_anywhere(self) -> None:
         make_ready_track(self.user)
 
         self.assertTrue(self.links_in_list()['preview'].startswith('http://testserver/listen/'))
 
-    def test_audio_is_served_as_audio_with_a_readable_file_name(self):
+    def test_audio_is_served_as_audio_with_a_readable_file_name(self) -> None:
         make_ready_track(self.user, title='Think Break')
 
         response = self.client.get(self.links_in_list()['preview'])
@@ -628,7 +649,7 @@ class TrackLinkTests(APITestCase):
 
     # --- What links must not allow ---
 
-    def test_an_edited_or_made_up_token_is_refused(self):
+    def test_an_edited_or_made_up_token_is_refused(self) -> None:
         make_ready_track(self.user)
         preview_link = self.links_in_list()['preview']
         # Change one character of the token: the signature no longer matches.
@@ -638,7 +659,15 @@ class TrackLinkTests(APITestCase):
         self.assertEqual(self.fetch(f'/listen/{edited}/')[0], 404)
         self.assertEqual(self.fetch('/listen/not-a-real-token/')[0], 404)
 
-    def test_basic_track_cant_be_streamed_even_with_a_validly_signed_stream_link(self):
+    def test_a_signed_token_for_an_unknown_kind_of_file_is_refused(self) -> None:
+        # Only tracks.links signs tokens, so this can't come from outside; if a
+        # bug ever made one, it's a 404 like any other bad token, not a crash.
+        track = make_ready_track(self.user)
+        token = SIGNER.sign_object({'track': str(track.uuid), 'file': 'lyrics'})
+
+        self.assertEqual(self.fetch(f'/listen/{token}/')[0], 404)
+
+    def test_basic_track_cant_be_streamed_even_with_a_validly_signed_stream_link(self) -> None:
         # Belt and braces: even a correctly signed stream link (say, made before
         # a bug fix) is refused, because the owner's tier is checked on every play.
         track = make_ready_track(self.user)
@@ -646,7 +675,7 @@ class TrackLinkTests(APITestCase):
 
         self.assertEqual(self.fetch(stream_link)[0], 404)
 
-    def test_downgrading_turns_off_links_the_new_tier_doesnt_include(self):
+    def test_downgrading_turns_off_links_the_new_tier_doesnt_include(self) -> None:
         self.set_tier(self.user, Tier.PREMIUM)
         make_ready_track(self.user)
         links = self.links_in_list()
@@ -660,7 +689,7 @@ class TrackLinkTests(APITestCase):
         # ...while the preview, which Basic still includes, keeps working.
         self.assertEqual(self.fetch(links['preview'])[0], 200)
 
-    def test_refusals_look_the_same_as_a_missing_track(self):
+    def test_refusals_look_the_same_as_a_missing_track(self) -> None:
         # A deleted track and a forbidden file both give 404, so a stranger
         # can't use the responses to learn which tracks exist.
         track = make_ready_track(self.user)
@@ -676,31 +705,31 @@ class DebugTracksPageTests(APITestCase):
 
     URL = '/debug/tracks/'
 
-    def setUp(self):
+    def setUp(self) -> None:
         self.basic_user = User.objects.create_user('basic-musician', password='pw')
         self.premium_user = User.objects.create_user('premium-musician', password='pw')
         Profile.objects.filter(user=self.premium_user).update(tier=Tier.PREMIUM)
 
     @override_settings(DEBUG=False)
-    def test_page_does_not_exist_when_debug_is_off(self):
+    def test_page_does_not_exist_when_debug_is_off(self) -> None:
         # Django's test runner turns DEBUG off anyway; this makes it explicit.
         # A real deployment has DEBUG off, so the page can't leak tracks there.
         make_ready_track(self.basic_user)
 
         self.assertEqual(self.client.get(self.URL).status_code, 404)
 
-    def test_page_warns_that_it_is_insecure(self):
+    def test_page_warns_that_it_is_insecure(self) -> None:
         response = self.client.get(self.URL)
 
         self.assertContains(response, 'This page should not really exist. It is insecure')
 
-    def test_empty_page_says_to_upload_a_track_first(self):
+    def test_empty_page_says_to_upload_a_track_first(self) -> None:
         response = self.client.get(self.URL)
 
         self.assertContains(response, 'No tracks yet')
         self.assertContains(response, 'make upload')
 
-    def test_lists_every_users_tracks_without_logging_in(self):
+    def test_lists_every_users_tracks_without_logging_in(self) -> None:
         make_ready_track(self.basic_user, title='Basic Beat')
         make_ready_track(self.premium_user, title='Premium Groove')
 
@@ -710,7 +739,7 @@ class DebugTracksPageTests(APITestCase):
         self.assertContains(response, 'Basic Beat')
         self.assertContains(response, 'Premium Groove')
 
-    def test_each_track_gets_a_player_for_each_link_its_owners_tier_allows(self):
+    def test_each_track_gets_a_player_for_each_link_its_owners_tier_allows(self) -> None:
         make_ready_track(self.basic_user, title='Basic Beat')
         make_ready_track(self.premium_user, title='Premium Groove')
 
@@ -721,7 +750,7 @@ class DebugTracksPageTests(APITestCase):
         # The players use the same public /listen/ links the API hands out.
         self.assertEqual(page.count('src="http://testserver/listen/'), 4)
 
-    def test_track_details_are_escaped(self):
+    def test_track_details_are_escaped(self) -> None:
         # Titles come from users. Unescaped, this one would run in the browser
         # of anyone who opened the page.
         make_ready_track(self.basic_user, title='<script>alert(1)</script>')
@@ -731,7 +760,7 @@ class DebugTracksPageTests(APITestCase):
         self.assertNotContains(response, '<script>alert(1)</script>')
         self.assertContains(response, '&lt;script&gt;alert(1)&lt;/script&gt;')
 
-    def test_one_query_however_many_tracks(self):
+    def test_one_query_however_many_tracks(self) -> None:
         # Tracks, owners and tiers all come back in a single query.
         for number in range(5):
             make_ready_track(self.premium_user, title=f'Track {number}')
@@ -747,7 +776,7 @@ class PreviewWindowTests(SimpleTestCase):
     files or ffmpeg. SimpleTestCase is Django's test class for that.
     """
 
-    def test_preview_start_and_length(self):
+    def test_preview_start_and_length(self) -> None:
         # (track length in seconds, expected (start, length) in whole seconds)
         cases = [
             # Under 2 s: half the track rounds down to 0, so the 1 s floor applies,
@@ -785,7 +814,7 @@ class PreviewWindowTests(SimpleTestCase):
             with self.subTest(duration=duration):
                 self.assertEqual(preview_window(duration), expected)
 
-    def test_preview_rules_hold_for_every_track_length(self):
+    def test_preview_rules_hold_for_every_track_length(self) -> None:
         # Every length from 0.1 s to 10 min, in tenths of a second, against the
         # rules themselves rather than worked examples.
         for tenths in range(1, 6001):

@@ -42,3 +42,15 @@ branch = true
 # Paths in coverage.xml relative to the project (tracks/audio.py), not the
 # folder the tests ran in, so Codecov matches them when they run in Docker.
 relative_files = true
+
+[tool.mypy]
+# Strict: every function has type hints, and they're checked everywhere.
+strict = true
+plugins = ["mypy_django_plugin.main", "mypy_drf_plugin.main"]
+# Everything hand-written, so nothing is left unchecked by accident. The
+# migrations are checked too: 0002 is hand-written, and the generated ones pass.
+files = ["manage.py", "config", "tracks"]
+
+[tool.django-stubs]
+# The plugin loads the settings to learn the models and installed apps.
+django_settings_module = "config.settings"

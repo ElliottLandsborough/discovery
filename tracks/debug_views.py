@@ -9,9 +9,9 @@ never have, and returns 404 otherwise.
 """
 
 from django.conf import settings
-from django.http import Http404, HttpResponse
+from django.http import Http404, HttpRequest, HttpResponse
 from django.utils.html import format_html, format_html_join
-from django.utils.safestring import mark_safe
+from django.utils.safestring import SafeString, mark_safe
 
 from .links import links_for
 from .models import Track
@@ -23,7 +23,7 @@ WARNING = (
 )
 
 
-def track_html(track, request):
+def track_html(track: Track, request: HttpRequest) -> SafeString:
     """One track: its details, then each link the owner's tier allows, with a player."""
     tier = track.owner.profile.tier
     links = links_for(track, tier, request)
@@ -47,7 +47,7 @@ def track_html(track, request):
     return format_html('<hr><p>{}</p>{}', details, players)
 
 
-def all_tracks(request):
+def all_tracks(request: HttpRequest) -> HttpResponse:
     """GET /debug/tracks/: every track, newest first, with links and players."""
     if not settings.DEBUG:
         raise Http404

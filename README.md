@@ -122,8 +122,8 @@ Set it back to Basic and the stream and original links stop working, including l
 - **List:** `GET /api/tracks/`. Returns only the authenticated user's tracks, newest first, 50 per page, with duration, format, status and links.
 - **Processing:** mutagen reads the duration, then ffmpeg converts each upload into a preview clip and a full-length stream, both 128 kbps MP3s.
 - **Tiers:** every user has a tier (Basic by default), changed in the admin. Basic gets a preview link; Premium and Enterprise also get stream and original links. Links work without logging in, and the owner's tier is checked on every play.
-- **Extras:** GitHub Actions builds a test image from the `Dockerfile` (Python 3.13 and ffmpeg), runs `make lint` and `make coverage` inside it on every push to main and every pull request, and uploads coverage to Codecov. `make docker-test` runs the same thing locally. Makefile targets include `make install`, `make test`, `make coverage`, `make docker-test`, `make lint`, `make format`, `make upload` and `make clean`. There's also a development-only page at `/debug/tracks/`.
-- **Tests:** 48, run with `python manage.py test`.
+- **Extras:** GitHub Actions builds a test image from the `Dockerfile` (Python 3.13 and ffmpeg), runs `make lint`, `make typecheck` and `make coverage` inside it on every push to main and every pull request, and uploads coverage to Codecov. `make docker-test` runs the same thing locally. Makefile targets include `make install`, `make test`, `make coverage`, `make docker-test`, `make lint`, `make typecheck`, `make format`, `make upload` and `make clean`. There's also a development-only page at `/debug/tracks/`.
+- **Tests:** 49, run with `python manage.py test`.
 
 ### What still needs to be done
 
@@ -231,6 +231,7 @@ Links are signed tokens: `/listen/<token>/`. They identify the track and file ty
 - **Debug page:** `/debug/tracks/` lists every track with a player. It's deliberately insecure, clearly labelled, only available when `DEBUG` is enabled, and escapes user-controlled content to prevent HTML injection.
 - **Upload helper:** `make upload` is a Django management command that submits through the API in-process as the first superuser. It needs no password and refuses to run unless `DEBUG` is enabled.
 - **Linting and formatting:** Ruff, including its Bandit security rules (three deliberate exceptions are marked in the code with reasons), with development dependencies kept in `requirements-dev.txt` so production doesn't need them.
+- **Types:** every function has type hints, checked by mypy in strict mode with the Django and DRF plugins (`make typecheck`). Where the types exposed an assumption, such as the logged-in user or a file's detected format, there's now a runtime check rather than a cast. `django-stubs-ext` is a runtime dependency because it lets Django's admin classes take type parameters.
 - **Python:** 3.13, because Django 6.1 supports 3.12 to 3.14 (my default `python3` was 3.15). CI runs 3.13 too.
 - **Git history:** I rewrote the history once to tidy the README, which stripped commit signatures, then re-signed the commits using their original dates. That's why GitHub shows every commit verified at the same time. Gaps in the commit history coincide with local environment setup.
 - **Migrations:** switching to an integer primary key rewrote `0001_initial` rather than adding a migration, since nothing had been deployed. A live database would need a proper migration.

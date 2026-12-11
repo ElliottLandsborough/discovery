@@ -6,6 +6,7 @@
 #   make coverage  -> run the test suite and measure which lines it covers
 #   make docker-test -> build the test image (Dockerfile) and run make coverage in it
 #   make lint      -> check code style and common mistakes with Ruff; changes nothing
+#   make typecheck -> check the type hints with mypy (strict); changes nothing
 #   make format    -> fix what Ruff can fix automatically and reformat the code
 #   make clean     -> delete everything local development creates, to start again from scratch
 #   make upload    -> pick an audio file in a dialog and upload it as the admin user
@@ -40,7 +41,7 @@ RUFF := $(VENV)/bin/ruff
 # The venv's own Python, so commands run with the project's packages.
 PY := $(VENV)/bin/python
 
-.PHONY: install test coverage docker-test lint format upload clean
+.PHONY: install test coverage docker-test lint typecheck format upload clean
 
 # Creates the venv the first time it is needed. Make only runs this rule when
 # $(VENV)/bin/activate does not exist yet, so repeat runs skip it.
@@ -88,6 +89,12 @@ lint: $(RUFF)
 	$(RUFF) check .
 	$(RUFF) format --check .
 
+# typecheck: check every type hint with mypy, in strict mode, with the Django
+# and DRF plugins so it understands models, querysets and serializers.
+# Which files, and how strictly, is configured in pyproject.toml ([tool.mypy]).
+typecheck: $(RUFF)
+	$(PY) -m mypy
+
 # format: apply Ruff's automatic fixes, then reformat. Review the diff before committing.
 format: $(RUFF)
 	$(RUFF) check --fix .
@@ -107,6 +114,7 @@ upload: $(VENV)/bin/activate
 #   media/         every uploaded and processed audio file
 #   .venv/         the virtual environment (make install rebuilds it)
 #   .ruff_cache/   Ruff's cache
+#   .mypy_cache/   mypy's cache
 #   .coverage, coverage.xml   coverage results
 #   __pycache__/   Python's compiled files, in every folder of the project
 # Each path is named explicitly, rather than `git clean -fdx`, so files git
@@ -133,7 +141,7 @@ clean:
 		""|/*|*..*) echo "Refusing to clean: VENV='$(VENV)' must be a folder inside the project."; exit 1;; \
 	esac; \
 	echo "make clean will permanently delete, in $(PROJECT_DIR):"; \
-	for path in db.sqlite3 media "$(VENV)" .ruff_cache .coverage coverage.xml; do \
+	for path in db.sqlite3 media "$(VENV)" .ruff_cache .mypy_cache .coverage coverage.xml; do \
 		if [ -e "$$path" ]; then echo "  $$path"; fi; \
 	done; \
 	echo "  every __pycache__ folder"; \
@@ -145,6 +153,6 @@ clean:
 			*) echo "Cancelled. Nothing was deleted."; exit 1;; \
 		esac; \
 	fi; \
-	rm -rf db.sqlite3 media "$(VENV)" .ruff_cache .coverage coverage.xml; \
+	rm -rf db.sqlite3 media "$(VENV)" .ruff_cache .mypy_cache .coverage coverage.xml; \
 	find . -type d -name __pycache__ -prune -exec rm -rf {} +; \
 	echo "Done. Next: make install, then migrate and createsuperuser."

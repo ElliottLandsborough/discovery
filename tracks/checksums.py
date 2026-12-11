@@ -1,7 +1,9 @@
 import hashlib
 
+from django.core.files import File
 
-def sha256_of(django_file):
+
+def sha256_of(django_file: File[bytes]) -> str:
     """Return the SHA-256 of a Django File (an upload or a stored FieldFile) as hex.
 
     Reads in chunks, so large files never have to fit in memory. Used at upload
