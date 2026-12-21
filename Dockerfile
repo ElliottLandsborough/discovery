@@ -6,6 +6,7 @@
 #
 #   make docker-test                      build it and run the tests with coverage
 #   docker run --rm discovery-tests make lint VENV=/opt/venv
+#   docker run --rm discovery-tests make typecheck VENV=/opt/venv
 
 # Pinned to Debian 13 (trixie) as well as Python 3.13, so a new Debian release
 # can't silently change the ffmpeg version underneath the tests.

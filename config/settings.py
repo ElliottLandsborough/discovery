@@ -12,6 +12,12 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 
 from pathlib import Path
 
+import django_stubs_ext
+
+# Lets Django's admin classes take type parameters at runtime (ModelAdmin[Track]),
+# as they do for the type checker. Must run before the admin modules are used.
+django_stubs_ext.monkeypatch()
+
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
 
@@ -26,7 +32,7 @@ SECRET_KEY = 'django-insecure-w(in2e4wvqc-d!8e)j%f-_t)$^j4xt0jb+zp0kb(745ewv=4wn
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
 
-ALLOWED_HOSTS = []
+ALLOWED_HOSTS: list[str] = []
 
 
 # Application definition

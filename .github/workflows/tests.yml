@@ -1,5 +1,6 @@
-# Lints and tests the code on every push to main and every pull request, inside
-# the test image built from the Dockerfile, then uploads coverage to Codecov.
+# Lints, type checks and tests the code on every push to main and every pull
+# request, inside the test image built from the Dockerfile, then uploads
+# coverage to Codecov.
 # The image runs the same make targets as local development, so CI, Docker and
 # your machine can't drift apart.
 name: Tests
@@ -48,6 +49,9 @@ jobs:
 
       - name: Lint
         run: docker run --rm discovery-tests make lint VENV=/opt/venv
+
+      - name: Type check
+        run: docker run --rm discovery-tests make typecheck VENV=/opt/venv
 
       # The image's default command runs the tests under coverage and writes
       # /app/coverage.xml; docker cp copies it out for the Codecov upload.

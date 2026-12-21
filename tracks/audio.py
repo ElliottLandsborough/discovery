@@ -8,6 +8,7 @@ from pathlib import Path
 
 import mutagen
 from django.core.files import File
+from django.db.models.fields.files import FieldFile
 
 from .constants import (
     MP3_BITRATE,
@@ -22,7 +23,7 @@ from .models import AudioFormat, ProcessingStatus, Track
 logger = logging.getLogger(__name__)
 
 
-def detect_format(uploaded_file):
+def detect_format(uploaded_file: File[bytes]) -> AudioFormat | None:
     """Return the AudioFormat from the file's first bytes, or None if it isn't MP3 or WAV.
 
     This reads the file header only, so it rejects files that are clearly not
@@ -30,7 +31,7 @@ def detect_format(uploaded_file):
     whole file (for example with ffmpeg) is the full check.
     """
     uploaded_file.seek(0)
-    header = uploaded_file.read(12)
+    header: bytes = uploaded_file.read(12)
     uploaded_file.seek(0)
 
     # WAV: a RIFF container whose type is WAVE.
@@ -44,7 +45,7 @@ def detect_format(uploaded_file):
     return None
 
 
-def read_duration(track):
+def read_duration(track: Track) -> float:
     """Return the track's length in seconds, read from the stored original file.
 
     mutagen reads MP3 and WAV headers in pure Python, with no ffmpeg needed.
@@ -52,13 +53,16 @@ def read_duration(track):
     files move from local disk to S3.
     """
     with track.original_file.open('rb') as audio:
+        # Left untyped on purpose: mutagen.File() has no type hints, and its
+        # FileType class declares info as None, so typing it would be wrong.
         info = mutagen.File(audio)
     if info is None:
         raise ValueError('mutagen could not read the file as audio')
-    return info.info.length
+    length: float = info.info.length
+    return length
 
 
-def round_half_up(seconds):
+def round_half_up(seconds: float) -> int:
     """Round to the nearest whole second, with halves going up (4.5 -> 5).
 
     Python's own round() sends halves to the nearest even number
@@ -68,7 +72,7 @@ def round_half_up(seconds):
     return math.floor(seconds + 0.5)
 
 
-def preview_window(duration_seconds):
+def preview_window(duration_seconds: float) -> tuple[int, int]:
     """Return (start, length) of the preview clip, both in whole seconds.
 
     length: 15% of the track, rounded to a whole second, then kept between
@@ -104,7 +108,9 @@ def preview_window(duration_seconds):
     return start, length
 
 
-def transcode_to_mp3(source_path, output_path, start_seconds=0, max_seconds=None):
+def transcode_to_mp3(
+    source_path: Path, output_path: Path, start_seconds: int = 0, max_seconds: int | None = None
+) -> None:
     """Encode any audio ffmpeg can read as a constant 128 kbps MP3.
 
     start_seconds skips that much of the beginning; max_seconds stops after that
@@ -150,27 +156,31 @@ def transcode_to_mp3(source_path, output_path, start_seconds=0, max_seconds=None
         # CalledProcessError's message is only the command and exit code: ffmpeg's
         # reason is on stderr. Keep its end (where the error is) in the exception,
         # so it reaches the 'Processing failed' log line.
-        reason = error.stderr.decode(errors='replace').strip()[-500:]
+        stderr: bytes = error.stderr  # bytes: the command ran without text=True
+        reason = stderr.decode(errors='replace').strip()[-500:]
         raise RuntimeError(f'ffmpeg failed ({error.returncode}): {reason}') from error
 
 
-def make_listening_files(track):
+def make_listening_files(track: Track) -> None:
     """Create the preview clip and the full-length stream, both 128 kbps MP3s.
 
     Needs track.duration_seconds to be set first, to place the preview.
     """
+    if track.duration_seconds is None:
+        raise ValueError('read the duration before making listening files')
     preview_start, preview_length = preview_window(track.duration_seconds)
 
-    with tempfile.TemporaryDirectory() as workdir:
-        workdir = Path(workdir)
+    with tempfile.TemporaryDirectory() as tmp:
+        workdir = Path(tmp)
         # ffmpeg needs a real file path. Copying out of storage first keeps this
         # working when files live in S3 rather than on local disk.
         source = workdir / f'original.{track.format}'
         with track.original_file.open('rb') as original, source.open('wb') as copy:
+            chunk: bytes  # opened in binary mode
             for chunk in original.chunks():
                 copy.write(chunk)
 
-        outputs = [
+        outputs: list[tuple[FieldFile, str, int, int | None]] = [
             (track.preview_file, 'preview.mp3', preview_start, preview_length),
             (track.stream_file, 'stream.mp3', 0, None),
         ]
@@ -185,7 +195,7 @@ def make_listening_files(track):
                 field.save(name, File(mp3), save=False)
 
 
-def process_track(track_id):
+def process_track(track_id: int) -> None:
     """Process an uploaded track and mark it ready, or failed if anything goes wrong.
 
     Takes an ID rather than a Track so it can become a background task (Celery,
